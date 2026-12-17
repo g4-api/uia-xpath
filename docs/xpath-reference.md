@@ -1,0 +1,48 @@
+# XPath reference
+
+## Examples
+
+| Expression | Result |
+| --- | --- |
+| `//Button[1]` | First button under each parent |
+| `(//Button)[1]` | First button across all parents |
+| `//Button[position() mod 2 = 0]` | Even positions under each parent |
+| `//Edit/ancestor::Window[1]` | Nearest enclosing window for each edit |
+| `//Text[@Name='User']/following-sibling::Edit[1]` | Next edit sibling after each matching label |
+| `//Group[.//Edit and not(.//Button)]` | Groups with edits and no buttons |
+| `//Button[matches(lower-case(@Name),'^save')]` | Buttons whose names start with Save regardless of case |
+| `//Button except //Button[@IsEnabled='false']` | Buttons excluding explicitly disabled ones |
+| `for $b in //Button return upper-case($b/@Name)` | Uppercase labels |
+| `map{'buttons': array { //Button }}` | Map containing an array of live buttons |
+
+## Result contract
+
+`FindElement` returns the first item or null. `FindElements` returns an ordered collection that can be empty. Both reject non-element results. XPath paths and unions apply standard ordering and duplicate rules. Explicit sequences preserve repetitions.
+
+`Evaluate` returns an outer sequence of CLR objects. Elements become live UIA references. Other XML nodes return their string values. Atomic values use Saxon's CLR conversion. Maps become dictionaries with sequence values. Arrays become arrays of member sequences. Standalone function items are rendered as text. Higher-order calls run inside Saxon.
+
+## Variables and namespaces
+
+Bind dynamic data instead of interpolating it into a locator.
+
+```csharp
+var query = new XPathQuery
+{
+    Root = window,
+    Context = group,
+    Expression = ".//Button[@Name=$label]",
+    Variables = new Dictionary<string, object> { ["label"] = "Save" },
+    Namespaces = new Dictionary<string, string> { ["f"] = "http://www.w3.org/2005/xpath-functions" }
+};
+var matches = resolver.FindElements(query);
+```
+
+Use simple unprefixed variable names. The context must belong to the configured tree. Keep bindings stable during execution.
+
+## Data model
+
+The document has the supplied UIA root as its document element. Control names become tags. Properties become untyped XML attributes. Boolean values use lowercase strings. Unsupported properties are absent. Numeric comparisons can use explicit casts such as `xs:integer(@Width) gt 100`.
+
+The reader uses UIA value, text, second-generation text, text-edit and text-child patterns in that order, then the accessible name. Nonempty content becomes a direct text child. Element string values include descendant text. Password controls omit text and value properties. Accessible names and other metadata can still be sensitive.
+
+The projection has no application-defined XML namespaces, comments or processing instructions. Those XPath tests can validly select an empty sequence. The evaluator supports the non-schema-aware language available in SaxonCS-HE, subject to the [resource restrictions](architecture.md).

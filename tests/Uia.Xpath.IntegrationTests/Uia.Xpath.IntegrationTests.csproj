@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<!-- Assembly -->
+		<AssemblyName>Uia.Xpath.IntegrationTests</AssemblyName>
+		<IsTestProject>true</IsTestProject>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="../../src/Uia.Xpath/Uia.Xpath.csproj" />
+		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+		<PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
+		<PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
+		<ProjectReference Include="../../tests/Uia.Xpath.TestApplication/Uia.Xpath.TestApplication.csproj" />
+	</ItemGroup>
+</Project>

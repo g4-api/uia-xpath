@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<!-- Assembly -->
+		<AssemblyName>Uia.Xpath.TestApplication</AssemblyName>
+		<OutputType>WinExe</OutputType>
+		<UseWindowsForms>true</UseWindowsForms>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="../../src/Uia.Xpath/Uia.Xpath.csproj" />
+	</ItemGroup>
+</Project>

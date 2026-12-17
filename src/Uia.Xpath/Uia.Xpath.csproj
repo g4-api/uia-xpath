@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<!-- Assembly -->
+		<AssemblyName>Uia.Xpath</AssemblyName>
+		<AssemblyVersion>10.0.0.0</AssemblyVersion>
+		<FileVersion>10.0.0.0</FileVersion>
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+		<!-- Package -->
+		<IsPackable>true</IsPackable>
+		<TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);PackUiaInterop</TargetsForTfmSpecificBuildOutput>
+		<PackageId>Uia.Xpath</PackageId>
+		<Title>Uia.Xpath</Title>
+		<Authors>G4™ API Community</Authors>
+		<Description>Query live Windows UI Automation trees with XPath 3.1. Find native UIA elements, evaluate expressions and inspect query plans from .NET.</Description>
+		<PackageTags>Windows;UIAutomation;UIA;XPath;Automation;Testing;RPA;G4</PackageTags>
+		<PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+		<PackageRequireLicenseAcceptance>true</PackageRequireLicenseAcceptance>
+		<PublishRepositoryUrl>false</PublishRepositoryUrl>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<None Update="README.md" Pack="true" PackagePath="/" />
+		<None Include="../../LICENSE" Pack="true" PackagePath="licenses/" />
+		<None Include="../../docs/SaxonCS-HE-LICENSE.txt" Pack="true" PackagePath="licenses/" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="SaxonCS-HE" Version="13.1.0" />
+		<InternalsVisibleTo Include="Uia.Xpath.UnitTests" />
+		<InternalsVisibleTo Include="Uia.Xpath.CompatibilityTests" />
+	</ItemGroup>
+
+	<!-- Keep the COM types in the same platform-specific package folder as the resolver. -->
+	<Target Name="PackUiaInterop">
+		<ItemGroup>
+			<BuildOutputInPackage Include="$(MSBuildThisFileDirectory)../../lib/Interop.UIAutomationClient.dll" />
+		</ItemGroup>
+	</Target>
+</Project>

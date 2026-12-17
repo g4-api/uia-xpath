@@ -1,0 +1,137 @@
+name: Build, Test & Release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'lib/**'
+      - 'Directory.Build.props'
+      - 'global.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_VERSION: '10.0.x'
+  BUILD_CONFIGURATION: Release
+  SOLUTION: Uia.Xpath.sln
+  PROJECT: src/Uia.Xpath/Uia.Xpath.csproj
+
+jobs:
+  BuildAndTest:
+    name: Build, test and pack
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Set package version
+        id: version
+        shell: pwsh
+        run: |
+          $version = "$([DateTime]::UtcNow.ToString('yyyy.M.d')).$env:GITHUB_RUN_NUMBER"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "BUILD_VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Restore
+        run: dotnet restore $env:SOLUTION
+
+      - name: Build
+        run: dotnet build $env:SOLUTION -c $env:BUILD_CONFIGURATION --no-restore -p:Version=$env:BUILD_VERSION
+
+      - name: Run unit, compatibility and live UI Automation tests
+        run: dotnet test $env:SOLUTION -c $env:BUILD_CONFIGURATION --no-build --logger trx
+
+      - name: Require passing results from every suite
+        shell: pwsh
+        run: |
+          foreach ($suite in 'UnitTests', 'CompatibilityTests', 'IntegrationTests') {
+            $report = Get-ChildItem "tests/Uia.Xpath.$suite/TestResults/*.trx" | Select-Object -First 1
+            if (!$report) { throw "No test report for $suite." }
+            $counts = ([xml](Get-Content $report.FullName -Raw)).TestRun.ResultSummary.Counters
+            if ([int]$counts.total -eq 0 -or $counts.passed -ne $counts.total) {
+              throw "$suite passed $($counts.passed) of $($counts.total) tests."
+            }
+          }
+
+      - name: Save test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: tests/*/TestResults/*.trx
+          if-no-files-found: error
+
+      - name: Pack the tested library
+        run: dotnet pack $env:PROJECT -c $env:BUILD_CONFIGURATION --no-build -p:Version=$env:BUILD_VERSION -o artifacts
+
+      - name: Verify package references from a standalone Windows project
+        shell: pwsh
+        run: |
+          $consumer = Join-Path $env:RUNNER_TEMP 'Consumer'
+          dotnet new console --framework net10.0 --no-restore --output $consumer
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $project = Join-Path $consumer 'Consumer.csproj'
+          (Get-Content $project -Raw).Replace('net10.0', 'net10.0-windows') | Set-Content $project
+          Copy-Item src/Uia.Xpath.Console/Program.cs $consumer -Force
+          dotnet add $project package Uia.Xpath --version $env:BUILD_VERSION --no-restore
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build $project -c Release "-p:RestoreAdditionalProjectSources=$PWD/artifacts"
+
+      - name: Save the NuGet package
+        uses: actions/upload-artifact@v7
+        with:
+          name: nuget-package
+          path: artifacts/Uia.Xpath.*.nupkg
+          if-no-files-found: error
+
+  Publish:
+    name: Publish Uia.Xpath ${{ needs.BuildAndTest.outputs.version }}
+    needs: BuildAndTest
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      BUILD_VERSION: ${{ needs.BuildAndTest.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: nuget-package
+          path: artifacts
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Publish to NuGet
+        shell: pwsh
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_PUBLIC_KEY }}
+          NUGET_SOURCE: ${{ vars.NUGET_PUBLIC_SOURCE || 'https://api.nuget.org/v3/index.json' }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:NUGET_API_KEY)) {
+            throw 'Configure the NUGET_PUBLIC_KEY Actions secret for this repository.'
+          }
+          dotnet nuget push "artifacts/Uia.Xpath.$env:BUILD_VERSION.nupkg" --source $env:NUGET_SOURCE --api-key $env:NUGET_API_KEY --skip-duplicate
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$BUILD_VERSION" "artifacts/Uia.Xpath.$BUILD_VERSION.nupkg" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Uia.Xpath v$BUILD_VERSION" --generate-notes

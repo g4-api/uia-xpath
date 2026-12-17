@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+TestResults/
+*.user
+artifacts/
+*.nupkg
+*.snupkg
+*.suo
+*.trx

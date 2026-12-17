@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<!-- Assembly -->
+		<AssemblyName>Uia.Xpath.Benchmarks</AssemblyName>
+		<OutputType>Exe</OutputType>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="../../src/Uia.Xpath/Uia.Xpath.csproj" />
+		<ProjectReference Include="../../tests/Uia.Xpath.TestApplication/Uia.Xpath.TestApplication.csproj" />
+	</ItemGroup>
+
+	<PropertyGroup Condition="'$(DriverDirectory)' != '' and Exists('$(DriverDirectory)/Uia.DriverServer.Domain.dll')">
+		<DefineConstants>$(DefineConstants);DRIVER</DefineConstants>
+	</PropertyGroup>
+
+	<ItemGroup Condition="'$(DriverDirectory)' != '' and Exists('$(DriverDirectory)/Uia.DriverServer.Domain.dll')">
+		<FrameworkReference Include="Microsoft.AspNetCore.App" />
+		<Reference Include="Uia.DriverServer.Domain" HintPath="$(DriverDirectory)/Uia.DriverServer.Domain.dll" />
+		<Reference Include="Uia.DriverServer.Models" HintPath="$(DriverDirectory)/Uia.DriverServer.Models.dll" />
+	</ItemGroup>
+</Project>

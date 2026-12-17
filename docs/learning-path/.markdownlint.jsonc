@@ -1,0 +1,21 @@
+{
+  "default": false,
+  "MD041": true,
+  "MD040": true,
+  "MD028": true,
+  "MD026": {
+    "punctuation": ".,;:!"
+  },
+  "MD060": {
+    "style": "compact"
+  },
+  "MD022": true,
+  "MD032": true,
+  "MD058": true,
+  "MD009": true,
+  "MD047": true,
+  "MD029": {
+    "style": "ordered"
+  },
+  "MD036": true
+}
