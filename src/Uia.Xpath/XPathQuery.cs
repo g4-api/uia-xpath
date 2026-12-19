@@ -9,6 +9,9 @@ namespace Uia.Xpath
     {
         #region *** Properties   ***
 
+        // Only resolver-bound searches can use a distinct element as a trusted native starting point.
+        internal XPathElement? Origin { get; init; }
+
         /// <summary>
         /// Bounds absolute paths and ancestor navigation unless a driver desktop marker overrides it.
         /// </summary>

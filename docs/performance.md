@@ -20,6 +20,10 @@ The hybrid strategy can cost more than a full projection when most controls lie 
 
 The comparison measures current-thread managed allocations and excludes identity serialization from timing. Visited counts refer to managed traversal or candidates returned by UIA. UIA's internal scans are opaque. Property counts include requested cached values and exclude provider-internal work and text-pattern probes. The original driver also constructs session models. Its prebuilt comparison binary came from its Debug directory.
 
+## Current benchmark
+
+The saved table predates the chainable API. The live harness now attaches each window once before timing `window.FindElements(expression)`. It compares the ordered native identities against the original full evaluator. Results include the cost of creating and reading the returned wrappers. Desktop discovery and attachment are outside the timed interval.
+
 ## Reproduce
 
 1. Open Notepad and Calculator if those read-only targets are desired.

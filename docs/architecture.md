@@ -1,5 +1,11 @@
 # Execution architecture
 
+## Search contexts
+
+One `XPathResolver` owns a UIA client reference, a lazy desktop wrapper and a bounded plan cache. An injected client remains owned by the host. Each `XPathElement` carries its resolver, its current native element and its document root. The [scope rules](compatibility.md) describe how calls choose a starting node.
+
+The resolver discovers a desktop match's top-level ancestor using the raw walker. Searches inside that window inherit the document. An explicit desktop directive selects the desktop before any access to the old control, so that lookup survives a stale receiver.
+
 ## Query lifecycle
 
 1. The resolver validates options and computes a key from the expression, namespace bindings, variable names and optimization eligibility.
@@ -18,7 +24,9 @@
 | Hybrid | `//Group/Button[@Name='Save']` | Locate matching groups and evaluate the original path over disjoint subtrees. |
 | Full | `(//Button)[last()]` | Retain the selected tree and evaluate with the complete context. |
 
-Scoped execution accepts two downward steps with independent filters. It tracks runtime IDs to avoid duplicate nested anchors. General axes, positional predicates and explicit tree views use the full evaluator. The planner optimizes a subset of XPath syntax. Saxon handles the broader language.
+Scoped execution accepts two downward steps with independent filters. It tracks runtime IDs to avoid duplicate nested anchors. General axes, positional predicates and explicit tree views use the full evaluator. When a desktop search requests descendants, the native path visits top-level branches in order and includes each branch root. A direct `/Desktop/Window` lookup needs only desktop children. A two-step locator such as `/Desktop/Window[@Name='XPath fixture']//Button` can narrow the projection to matching windows. A general expression may still require the whole desktop. Prefer finding the window first for expensive expressions.
+
+The planner optimizes a subset of XPath syntax. Saxon handles the broader language.
 
 ## Resource boundaries
 

@@ -1,6 +1,6 @@
 # Uia.Xpath
 
-Search live Windows UI Automation (UIA) trees with XPath 3.1. The standalone .NET 10 library returns live COM elements. The console supports interactive queries and execution diagnostics.
+Search live Windows UI Automation (UIA) trees with XPath 3.1. The standalone .NET 10 library returns chainable controls with access to their live COM elements. The console supports interactive queries and execution diagnostics.
 
 **New to Uia.Xpath?** Follow the [six-module learning path](docs/learning-path/README.md) to find the right **Save** button in a two-row Windows form, run a C# example and compare query strategies. Each step includes a screenshot and an expected result.
 
@@ -35,19 +35,31 @@ Omit `--xpath` for an interactive session. A blank line exits. Use `--full` to d
 
 ## Use the library
 
-Supply a live window handle as `windowHandle`. Run the resolver on a client thread separate from the target UI thread.
+Open the two-row window from [Module 1](docs/learning-path/01-build-and-launch.md). Run this example in a separate console application.
 
 ```csharp
-using Uia.Xpath;
-using UIAutomationClient;
+using System;
+using System.Linq;
 
-var automation = new CUIAutomation8();
-var window = automation.ElementFromHandle(windowHandle);
-var resolver = new XPathResolver(new XPathResolverOptions { EnableDiagnostics = true });
-var first = resolver.FindElement(window, "(//Button)[1]");
-var matches = resolver.FindElements(window, "//Group/Button[@Name='Save']");
-var count = resolver.Evaluate(window, "count(//Button)").Single();
+using Uia.Xpath;
+
+// Start at the desktop and locate a top-level window by its accessible name.
+var driver = new XPathResolver();
+var window = driver.FindElement("/Window[@Name='XPath fixture']");
+var row = window.FindElement("//Group[@Name='Row 1']");
+var save = row.FindElement("//Button[@Name='Save']");
+
+// The same controls support parent navigation and an explicit desktop redirect.
+Console.WriteLine(save.NativeElement.CurrentAutomationId);
+Console.WriteLine(save.FindElement("..").NativeElement.CurrentName);
+Console.WriteLine(row.FindElements("//Button").Count);
+Console.WriteLine(window.Evaluate("count(//Button)").Single());
+var desktop = save.FindElement("/Desktop");
 ```
+
+The output is `save1`, `Row 1`, `2` and `4`. The resolver and every returned control implement `IXPathSearchContext`. You can pass either to the same search method. Use `TryFindElement` when an empty result is expected.
+
+A leading `/Desktop` starts a fresh search at the automation root, even from a closed window. Prefer `/Window` for desktop child windows in compatibility mode and `/Desktop/Window` in either mode. See [scope rules](docs/compatibility.md) and [return types](docs/xpath-reference.md).
 
 ## Guides
 

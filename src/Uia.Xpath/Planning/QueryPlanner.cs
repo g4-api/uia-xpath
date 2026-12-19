@@ -36,7 +36,7 @@ namespace Uia.Xpath.Planning
 
         // A scoped plan requires two independent named steps and cannot cross an anchor boundary.
         private static readonly Regex s_anchor = new(
-            """\A(?<start>\.//[A-Za-z]+(?:\[@(?:Name|AutomationId|ClassName)=(?:'[^']+'|"[^"]+")\])?)(?<tail>//?[A-Za-z].*)\z""",
+            """\A(?<start>\.//?[A-Za-z]+(?:\[@(?:Name|AutomationId|ClassName)=(?:'[^']+'|"[^"]+")\])?)(?<tail>//?[A-Za-z].*)\z""",
             RegexOptions.CultureInvariant,
             TimeSpan.FromSeconds(1)
         );
@@ -67,18 +67,30 @@ namespace Uia.Xpath.Planning
         )]
         private static partial Regex GetDesktopPattern();
 
+        // Recognize a complete leading segment only. Prefixes in literals and predicates stay untouched.
+        internal static string? GetDesktopPath(string path, bool compatible)
+        {
+            var marker = GetDesktopPattern().Match(path);
+
+            var alias = marker.Value.Equals("/root", StringComparison.OrdinalIgnoreCase);
+
+            if (!marker.Success || alias && !compatible)
+            {
+                return null;
+            }
+
+            // An explicit context step keeps the suffix relative even under strict XPath semantics.
+            return "." + path[marker.Length..];
+        }
+
         // Compile only syntax and property demand here. The plan never inspects a live provider.
         internal static QueryPlan NewPlan(string source, bool compatibility, bool optimize)
         {
             // Resolve only complete legacy root markers so /RootPane remains a normal name test.
             var path = source.Trim();
-            var desktop = compatibility && GetDesktopPattern().IsMatch(path);
-
-            if (desktop)
-            {
-                path = path[(path[1] is 'r' or 'R' ? 5 : 8)..];
-                path = path.Length == 0 ? "." : path;
-            }
+            var relative = GetDesktopPath(path, compatibility);
+            var desktop = relative != null;
+            path = relative ?? path;
 
             // Record original whitespace between tokens so operators and names cannot fuse.
             var tokens = GetTokens(path, out var spaces);

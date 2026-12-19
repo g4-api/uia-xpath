@@ -19,7 +19,7 @@ namespace Uia.Xpath.TestApplication
             // A borderless window excludes system caption buttons from the known result counts.
             using var window = new Form
             {
-                Text = "XPath fixture",
+                Text = args.Length > 1 ? args[1] : "XPath fixture",
                 Width = 480,
                 Height = 360,
                 FormBorderStyle = FormBorderStyle.None
@@ -72,11 +72,25 @@ namespace Uia.Xpath.TestApplication
         /// <summary>
         /// Starts a Windows Forms provider with the requested number of repeated groups.
         /// </summary>
-        public Fixture(int groups)
+        public Fixture(int groups) : this(groups, title: "XPath fixture")
+        {
+        }
+
+        /// <summary>
+        /// Opens a uniquely named window so parallel instances can expose identical child controls.
+        /// </summary>
+        /// <param name="groups">Number of repeated rows.</param>
+        /// <param name="title">The accessible window name used by desktop locators.</param>
+        public Fixture(int groups, string title)
         {
             // Run the copied application using its own runtime configuration.
             var path = Path.ChangeExtension(typeof(Fixture).Assembly.Location, ".exe");
-            _process = Process.Start(path, groups.ToString(CultureInfo.InvariantCulture))!;
+            var start = new ProcessStartInfo(path);
+            start.ArgumentList.Add(groups.ToString(CultureInfo.InvariantCulture));
+            start.ArgumentList.Add(title);
+
+            // Own only this process so simultaneous fixtures can close independently.
+            _process = Process.Start(start)!;
 
             try
             {

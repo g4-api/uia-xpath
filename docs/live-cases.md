@@ -1,6 +1,6 @@
 # Live XPath test cases
 
-These are the inputs and expected results for the 105 data rows in [LiveExpressionTests.cs](../tests/Uia.Xpath.IntegrationTests/LiveExpressionTests.cs). Seven more integration tests cover compound scenarios and provider state. See [Validation](validation.md) for the full run.
+These are the inputs and expected results for the 105 data rows in [LiveExpressionTests.cs](../tests/Uia.Xpath.IntegrationTests/LiveExpressionTests.cs). The [search context tests](../tests/Uia.Xpath.IntegrationTests/SearchContextTests.cs) also check chained searches and desktop redirects. See [Validation](validation.md) for the full run.
 
 ## Fixture
 

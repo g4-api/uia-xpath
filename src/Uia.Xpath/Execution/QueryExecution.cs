@@ -17,7 +17,7 @@ namespace Uia.Xpath.Execution
         #region *** Fields       ***
 
         // Keep provider objects on the calling apartment and release the entire index after evaluation.
-        private readonly CUIAutomation8 _automation = new();
+        private readonly IUIAutomation _automation;
 
         // Identity is independent of names and runtime ID formatting.
         private readonly Dictionary<XmlElement, IUIAutomationElement> _elements = [];
@@ -60,6 +60,7 @@ namespace Uia.Xpath.Execution
         #region *** Constructors ***
 
         internal QueryExecution(
+            IUIAutomation automation,
             XPathQuery query,
             XPathResolverOptions options,
             QueryPlan plan,
@@ -68,6 +69,7 @@ namespace Uia.Xpath.Execution
         )
         {
             // Keep cancellation, timing and the active plan local to this invocation.
+            _automation = automation;
             _query = query;
             _options = options;
             _plan = plan;
@@ -102,6 +104,33 @@ namespace Uia.Xpath.Execution
             TestLimits();
             var root = _plan.Desktop ? _automation.GetRootElement() : _query.Root;
 
+            // Some providers report empty native searches for a closed window. Probe before searching.
+            var origin = _query.Origin;
+
+            if (origin != null && !origin.IsDesktop)
+            {
+                _ = origin.NativeElement.CurrentProcessId;
+            }
+
+            // A desktop or self lookup needs no descendant projection, even in strict mode.
+            if ((origin != null || _plan.Desktop) && _plan.Expression == ".")
+            {
+                _report.Strategy = "Native";
+                _report.Reason = "Current element";
+                TestLimits();
+
+                return [origin?.NativeElement ?? root];
+            }
+
+            // A document node has no live control above its top-level window or desktop.
+            if (origin != null && _query.Context == null && _plan.Expression is ".." or "./..")
+            {
+                _report.Strategy = "Native";
+                _report.Reason = "Document boundary";
+
+                return [];
+            }
+
             // The driver uses the raw parent even if the element has no control-view parent at this level.
             var driverView = (_query.TreeView ?? _options.TreeView) == AutomationTreeViews.DriverDefault;
 
@@ -113,7 +142,7 @@ namespace Uia.Xpath.Execution
 
             if (_plan.Strategy != "Full")
             {
-                return FindCandidates(root, evaluate, first);
+                return FindCandidates(origin?.NativeElement ?? root, evaluate, first);
             }
 
             // Retain both the document boundary and the context to support reverse axes.
@@ -239,34 +268,23 @@ namespace Uia.Xpath.Execution
                 condition = _automation.CreateAndCondition(condition, test);
             }
 
-            // A native first match is conclusive only when no residual filter remains.
-            if (first && _plan.Strategy == "Native")
-            {
-                var match = root.FindFirst(scope, condition);
-                _report.NativeSearch = _clock.Elapsed - start;
-                _report.VisitedNodes = match == null ? 0 : 1;
-                TestLimits();
-
-                return match == null ? [] : [match];
-            }
-
-            // Retain every branch when a later predicate can reject the first candidate.
-            var matches = root.FindAll(scope, condition);
-            _report.NativeSearch = _clock.Elapsed - start;
-            var result = new List<object>();
-            var length = matches?.Length ?? 0;
+            // Split desktop descendant scans at top-level boundaries to avoid a single unbounded COM call.
+            var desktop = _plan.Desktop || _query.Origin?.IsDesktop == true;
+            var single = first && _plan.Strategy == "Native";
+            var matches = GetCandidates(root, scope, condition, desktop, single);
 
             if (_plan.Scoped)
             {
-                return GetScopedResults(matches!, length, evaluate);
+                return GetScopedResults(matches, evaluate);
             }
 
-            for (var index = 0; index < length; index++)
+            // Charge each returned candidate against the traversal budget before filtering.
+            var result = new List<object>();
+
+            foreach (var element in matches)
             {
-                // Charge each returned candidate against the traversal budget before filtering.
-                TestLimits();
                 _report.VisitedNodes++;
-                var element = matches!.GetElement(index);
+                TestLimits();
 
                 if (_plan.Strategy == "Hybrid")
                 {
@@ -304,9 +322,83 @@ namespace Uia.Xpath.Execution
             return [.. result];
         }
 
+        private IEnumerable<IUIAutomationElement> GetCandidates(
+            IUIAutomationElement root,
+            TreeScope scope,
+            IUIAutomationCondition condition,
+            bool desktop,
+            bool single
+        )
+        {
+            // Ordinary searches go directly to the receiving window or control.
+            if (!desktop || scope != TreeScope.TreeScope_Descendants)
+            {
+                return FindNative(root, scope, condition, single);
+            }
+
+            // Include each child itself before its descendants to preserve desktop document order.
+            return FindBranches();
+
+            IEnumerable<IUIAutomationElement> FindBranches()
+            {
+                var children = FindNative(
+                    root,
+                    TreeScope.TreeScope_Children,
+                    _automation.CreateTrueCondition(),
+                    single: false
+                );
+
+                foreach (var child in children)
+                {
+                    TestLimits();
+                    var branch = FindNative(child, TreeScope.TreeScope_Subtree, condition, single);
+
+                    foreach (var element in branch)
+                    {
+                        yield return element;
+                    }
+                }
+            }
+        }
+
+        private IEnumerable<IUIAutomationElement> FindNative(
+            IUIAutomationElement root,
+            TreeScope scope,
+            IUIAutomationCondition condition,
+            bool single
+        )
+        {
+            // Stop after one native match only when there is no residual predicate to reject it.
+            var start = _clock.Elapsed;
+
+            if (single)
+            {
+                var match = root.FindFirst(scope, condition);
+                _report.NativeSearch += _clock.Elapsed - start;
+                TestLimits();
+
+                if (match != null)
+                {
+                    yield return match;
+                }
+
+                yield break;
+            }
+
+            // Accumulate provider time across branches without including downstream XPath evaluation.
+            var matches = root.FindAll(scope, condition);
+            _report.NativeSearch += _clock.Elapsed - start;
+            TestLimits();
+            var length = matches?.Length ?? 0;
+
+            for (var index = 0; index < length; index++)
+            {
+                yield return matches!.GetElement(index);
+            }
+        }
+
         private object[] GetScopedResults(
-            IUIAutomationElementArray matches,
-            int length,
+            IEnumerable<IUIAutomationElement> matches,
             Func<XmlNode, IReadOnlyDictionary<string, object>, object[]> evaluate
         )
         {
@@ -315,10 +407,9 @@ namespace Uia.Xpath.Execution
             var context = _document.CreateElement("Scope");
             _document.AppendChild(context);
 
-            for (var index = 0; index < length; index++)
+            foreach (var element in matches)
             {
                 TestLimits();
-                var element = matches.GetElement(index);
 
                 // Skip native anchors already traversed as descendants of a previous anchor.
                 if (!_included.Contains(GetIdentity(element)))
@@ -329,7 +420,7 @@ namespace Uia.Xpath.Execution
             }
 
             // Reapply both original tests. Only downward, context-independent paths reach this stage.
-            _report.Projection = _clock.Elapsed - start;
+            _report.Projection = _clock.Elapsed - start - _report.NativeSearch;
             start = _clock.Elapsed;
             var result = GetResults(context, evaluate);
             _report.Evaluation = _clock.Elapsed - start;

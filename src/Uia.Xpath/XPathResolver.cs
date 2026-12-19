@@ -1,7 +1,6 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
-using System.Text.Json;
-using System.Xml;
 
 using Uia.Xpath.Evaluation;
 using Uia.Xpath.Execution;
@@ -18,21 +17,21 @@ namespace Uia.Xpath
     /// Reuse an instance for compiled queries. Keep automation work off the target application's UI thread.
     /// Each call owns its projection and leaves the returned COM references with the caller.
     /// </remarks>
-    public sealed class XPathResolver
+    public sealed class XPathResolver : IXPathSearchContext
     {
         #region *** Fields       ***
+
+        // The host retains ownership of injected clients. Every operation uses this same UIA instance.
+        private readonly IUIAutomation _automation;
+
+        // Native overloads can operate on a supplied root without fetching the desktop.
+        private readonly Lazy<XPathElement> _desktop;
 
         // A resolver owns its static configuration and bounded compiled expression cache.
         private readonly XPathResolverOptions _options;
 
-        // Keep the external engine out of public contracts.
-        private readonly IXPathEvaluator _evaluator;
-
-        // Serialize cache updates only, leaving live provider operations outside the lock.
-        private readonly Dictionary<string, CompiledPlan> _plans = [];
-
-        // Insertion order bounds memory without retaining any query context.
-        private readonly Queue<string> _keys = new();
+        // The plan cache has no dependency on the desktop or any attached window.
+        private readonly QueryPlanCache _cache;
 
         // Concurrent callers see only their own last operation.
         private readonly AsyncLocal<XPathDiagnostics?> _last = new();
@@ -51,13 +50,28 @@ namespace Uia.Xpath
         /// <summary>
         /// Selects the resolver defaults for all subsequent operations.
         /// </summary>
-        public XPathResolver(XPathResolverOptions options) : this(options, new SaxonEvaluator())
+        public XPathResolver(XPathResolverOptions options) : this(new CUIAutomation8(), options)
         {
         }
 
-        internal XPathResolver(XPathResolverOptions options, IXPathEvaluator evaluator)
+        /// <summary>
+        /// Reuses a host's automation client with the default driver settings.
+        /// </summary>
+        /// <param name="automation">The host-owned client, kept alive while search contexts reference it.</param>
+        public XPathResolver(IUIAutomation automation)
+            : this(automation, new XPathResolverOptions())
+        {
+        }
+
+        /// <summary>
+        /// Uses the supplied client for desktop access, tree navigation and native searches.
+        /// </summary>
+        /// <param name="automation">The host's UI Automation client.</param>
+        /// <param name="options">Configuration shared by all elements returned by this resolver.</param>
+        public XPathResolver(IUIAutomation automation, XPathResolverOptions options)
         {
             // Validate all budgets before accepting a reusable configuration.
+            ArgumentNullException.ThrowIfNull(argument: automation);
             ArgumentNullException.ThrowIfNull(argument: options);
 
             if (options.Mode is not (XPathModes.Strict or XPathModes.Compatibility)
@@ -69,8 +83,16 @@ namespace Uia.Xpath
             }
 
             // Bind the engine and its immutable defaults for the entire lifetime of the plan cache.
-            _evaluator = evaluator;
+            _automation = automation;
+            _cache = new QueryPlanCache(options, new SaxonEvaluator());
             _options = options;
+            _desktop = new Lazy<XPathElement>(() =>
+            {
+                // A single wrapper provides reference identity for all explicit desktop redirects.
+                var root = _automation.GetRootElement();
+
+                return new XPathElement(this, root, root);
+            });
         }
 
         #endregion
@@ -82,9 +104,72 @@ namespace Uia.Xpath
         /// </summary>
         public XPathDiagnostics? LastDiagnostics => _last.Value;
 
+        /// <summary>
+        /// Gets the desktop search context of this automation instance.
+        /// </summary>
+        public XPathElement RootElement => _desktop.Value;
+
+        // The compatibility alias /root is intentionally disabled in strict mode.
+        internal bool IsCompatible => _options.Mode == XPathModes.Compatibility;
+
         #endregion
 
         #region *** Methods      ***
+
+        /// <summary>
+        /// Binds an existing native control to this resolver and discovers its top-level document.
+        /// </summary>
+        /// <param name="element">A live UIA element from the same desktop.</param>
+        /// <returns>A chainable search context that retains the supplied native reference.</returns>
+        public XPathElement Attach(IUIAutomationElement element)
+        {
+            ArgumentNullException.ThrowIfNull(argument: element);
+
+            try
+            {
+                // Walk raw parents once so a direct desktop lookup and a chained lookup agree on scope.
+                var desktop = RootElement.NativeElement;
+                var walker = _automation.RawViewWalker;
+                var current = element;
+
+                for (var depth = 0; depth <= _options.MaximumDepth; depth++)
+                {
+                    if (_automation.CompareElements(current, desktop) != 0)
+                    {
+                        return RootElement;
+                    }
+
+                    // A top-level child bounds strict paths and reverse axes in subsequent calls.
+                    var parent = walker.GetParentElement(current);
+
+                    if (parent == null)
+                    {
+                        const string Message = "The element is outside this automation desktop.";
+                        throw new InvalidOperationException(Message);
+                    }
+
+                    if (_automation.CompareElements(parent, desktop) != 0)
+                    {
+                        return new XPathElement(this, current, element);
+                    }
+
+                    current = parent;
+                }
+
+                throw new InvalidOperationException("UIA ancestry exceeded MaximumDepth.");
+            }
+            catch (COMException e) when (e.HResult == unchecked((int)0x80040201))
+            {
+                const string Message = "The control disappeared during attachment.";
+                throw new StaleElementReferenceException(Message, e);
+            }
+        }
+
+        /// <inheritdoc />
+        public XPathElement FindElement(string xpath)
+        {
+            return RootElement.FindElement(xpath);
+        }
 
         /// <summary>
         /// Returns the first selected live element, or null for an empty sequence.
@@ -107,6 +192,12 @@ namespace Uia.Xpath
         public IUIAutomationElement? FindElement(IUIAutomationElement root, string expression)
         {
             return FindElement(new XPathQuery { Root = root, Expression = expression });
+        }
+
+        /// <inheritdoc />
+        public IReadOnlyList<XPathElement> FindElements(string xpath)
+        {
+            return RootElement.FindElements(xpath);
         }
 
         /// <summary>
@@ -135,6 +226,12 @@ namespace Uia.Xpath
             return FindElements(new XPathQuery { Root = root, Expression = expression });
         }
 
+        /// <inheritdoc />
+        public IReadOnlyList<object> Evaluate(string xpath)
+        {
+            return RootElement.Evaluate(xpath);
+        }
+
         /// <summary>
         /// Returns a sequence of live elements, atomic values, maps or arrays.
         /// </summary>
@@ -156,6 +253,12 @@ namespace Uia.Xpath
             return Evaluate(new XPathQuery { Root = root, Expression = expression });
         }
 
+        /// <inheritdoc />
+        public string GetExecutionPlan(string xpath)
+        {
+            return RootElement.GetExecutionPlan(xpath);
+        }
+
         /// <summary>
         /// Validates a query and reports its planned strategy without reading the UI tree.
         /// </summary>
@@ -163,9 +266,26 @@ namespace Uia.Xpath
         /// <returns>The selected strategy, rationale and normalized expression.</returns>
         public string GetExecutionPlan(XPathQuery query)
         {
-            var plan = GetPlan(query, new XPathDiagnostics()).Plan;
+            // Describe the same constant-time cases handled before tree projection.
+            var plan = _cache.GetPlan(query, new XPathDiagnostics()).Plan;
+
+            if (query.Origin != null && plan.Expression == ".")
+            {
+                return "Native | Current element | .";
+            }
+
+            if (query.Origin != null && query.Context == null && plan.Expression is ".." or "./..")
+            {
+                return $"Native | Document boundary | {plan.Expression}";
+            }
 
             return $"{plan.Strategy} | {plan.Reason} | {plan.Expression}";
+        }
+
+        /// <inheritdoc />
+        public bool TryFindElement(string xpath, [NotNullWhen(true)] out XPathElement? element)
+        {
+            return RootElement.TryFindElement(xpath, out element);
         }
 
         private IUIAutomationElement[] GetElements(XPathQuery query, bool first)
@@ -175,7 +295,14 @@ namespace Uia.Xpath
 
             if (values.Any(value => value is not IUIAutomationElement))
             {
-                throw new InvalidOperationException("The locator selected non-elements. Use Evaluate for values.");
+                const string Message = "The locator selected non-elements. Use Evaluate for values.";
+
+                if (query.Origin != null)
+                {
+                    throw new InvalidSelectorException(Message, innerException: null);
+                }
+
+                throw new InvalidOperationException(Message);
             }
 
             return [.. values.Cast<IUIAutomationElement>()];
@@ -193,13 +320,20 @@ namespace Uia.Xpath
             {
                 // Compile before touching UIA so invalid inputs never trigger a desktop scan.
                 query.CancellationToken.ThrowIfCancellationRequested();
-                var compiled = GetPlan(query, report);
+                var compiled = _cache.GetPlan(query, report);
                 report.Compilation = clock.Elapsed;
                 report.Strategy = compiled.Plan.Strategy;
                 report.Reason = compiled.Plan.Reason;
 
                 // Never share live COM references or projections between concurrent calls.
-                var execution = new QueryExecution(query, _options, compiled.Plan, clock, report);
+                var execution = new QueryExecution(
+                    _automation,
+                    query,
+                    _options,
+                    compiled.Plan,
+                    clock,
+                    report
+                );
 
                 return execution.Invoke(compiled.Evaluate, first);
             }
@@ -207,6 +341,11 @@ namespace Uia.Xpath
             {
                 // Preserve the COM error code so hosts can distinguish stale elements from bad XPath.
                 var message = "The UIA element is no longer available.";
+                if (query.Origin != null)
+                {
+                    throw new StaleElementReferenceException(message, e);
+                }
+
                 var exception = new InvalidOperationException(message, e);
                 throw exception;
             }
@@ -217,98 +356,6 @@ namespace Uia.Xpath
                 _last.Value = _options.EnableDiagnostics ? report : null;
             }
         }
-
-        private CompiledPlan GetPlan(XPathQuery query, XPathDiagnostics report)
-        {
-            // Validate the static context before touching the cache or calling the XPath compiler.
-            var view = GetValidatedView(query, _options.TreeView);
-
-            // Native searches use the driver view. Explicit views and separate contexts require a walker.
-            var optimize = _options.EnableOptimization && query.Context == null
-                && view == AutomationTreeViews.DriverDefault;
-
-            // A compiled expression depends on variable names and namespaces, never on live values.
-            var key = JsonSerializer.Serialize(new
-            {
-                query.Expression,
-                optimize,
-                query.Namespaces,
-                Names = query.Variables.Keys.Order(StringComparer.Ordinal)
-            });
-
-            lock (_plans)
-            {
-                // Keep exactly one compiled expression per static context.
-                if (_plans.TryGetValue(key, out var existing))
-                {
-                    report.CacheHit = true;
-
-                    return existing;
-                }
-
-                // Only a context-independent predicate can be evaluated against an isolated candidate.
-                var compatible = _options.Mode == XPathModes.Compatibility;
-                var plan = QueryPlanner.NewPlan(query.Expression, compatible, optimize);
-                var expression = plan.Strategy == "Hybrid" && !plan.Scoped
-                    ? $"self::*[{plan.Candidate.Groups["filter"].Value}]"
-                    : plan.Expression;
-
-                // Compile before inserting the key so failed plans never evict working entries.
-                var compiled = new CompiledPlan(plan, _evaluator.NewExpression(expression, query));
-
-                // Cache only successful compilations. Eviction never holds on to root or variable values.
-                if (_options.CacheCapacity > 0)
-                {
-                    // Evict in insertion order under the same lock used by lookups.
-                    if (_plans.Count >= _options.CacheCapacity)
-                    {
-                        _plans.Remove(_keys.Dequeue());
-                    }
-
-                    _keys.Enqueue(key);
-                    _plans.Add(key, compiled);
-                }
-
-                return compiled;
-            }
-
-            // Both plan inspection and execution use this validation before storing any state.
-            // Attribute malformed nested values to their owning query so callers can locate the input.
-            static string GetValidatedView(XPathQuery query, string defaultView)
-            {
-                // Reject incomplete requests before dereferencing bindings or constructing a cache key.
-                ArgumentNullException.ThrowIfNull(argument: query);
-
-                if (query.Root == null || string.IsNullOrWhiteSpace(query.Expression)
-                    || query.Namespaces == null || query.Variables == null)
-                {
-                    var message = "A root, nonempty XPath and both binding collections are required.";
-                    throw new ArgumentException(message, nameof(query));
-                }
-
-                // Reject unsupported view names instead of silently switching trees.
-                var view = query.TreeView ?? defaultView;
-
-                if (view is not (AutomationTreeViews.Raw or AutomationTreeViews.Content
-                    or AutomationTreeViews.Control or AutomationTreeViews.DriverDefault))
-                {
-                    var message = "Unknown UI Automation tree view.";
-                    throw new ArgumentException(message, nameof(query));
-                }
-
-                return view;
-            }
-        }
-
-        #endregion
-
-        #region *** Nested Types ***
-
-        // Pair the immutable syntax plan with a factory for fresh per-call Saxon selectors.
-        private sealed record CompiledPlan(
-            QueryPlan Plan,
-            Func<XmlNode, IReadOnlyDictionary<string, object>, object[]> Evaluate
-        );
 
         #endregion
     }

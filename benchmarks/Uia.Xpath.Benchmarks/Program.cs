@@ -140,11 +140,14 @@ namespace Uia.Xpath.Benchmarks
 
                     var resolver = new XPathResolver(options);
 
+                    // Attach once so timed lookups measure the same window-scoped API as application code.
+                    var window = resolver.Attach(root);
+
                     MeasureQuery(
                         target,
                         expression,
                         expected,
-                        () => resolver.FindElements(root, expression),
+                        () => [.. window.FindElements(expression).Select(item => item.NativeElement)],
                         () => resolver.LastDiagnostics
                     );
                 }

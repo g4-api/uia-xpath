@@ -30,7 +30,7 @@ Return to [Module 1](01-build-and-launch.md).
 1. Run `Test-Path .\Uia.Xpath.sln`. If it returns False, change to the solution directory.
 2. Restore the variables and check the executable path with the block below.
 3. If the result is False, rebuild as described in [Module 1](01-build-and-launch.md).
-4. Pass an expression after `--xpath`. To enter interactive mode, omit the whole option. An option without a following value can cause an index error.
+4. Pass an expression after `--xpath`. To enter interactive mode, omit the whole option. The console reports a missing value when an option has no argument.
 
 ```powershell
 $cli = '.\src\Uia.Xpath.Console\bin\Release\net10.0-windows\Uia.Xpath.Console.exe'
@@ -66,6 +66,18 @@ Test-Path $cli
 3. Use `(//Button)[1]` only when you really want the first button across the whole document. For the **Save** button beside **Value 1**, follow [Module 4](04-compose-expressions.md).
 
 Review [Module 3](03-navigate-the-tree.md) for the effect of parentheses and relative paths.
+
+## An element lookup fails after the window changes
+
+**Symptom:** A lookup throws `NoSuchElementException` or `StaleElementReferenceException`.
+
+**Cause:** An empty match means no control met the locator. A stale reference means the provider lost a control you already found.
+
+**Fix:**
+
+1. Check the current window title and use `TryFindElement` for an optional match.
+2. After a window closes or redraws, locate it again with `driver.FindElement("/Desktop/Window[@Name='XPath fixture']")`.
+3. Repeat the search from the new window. A leading `/Desktop` also works on a stale wrapper.
 
 ## A value expression fails as a locator
 

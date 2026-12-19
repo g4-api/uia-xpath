@@ -17,7 +17,19 @@
 
 ## Result contract
 
-`FindElement` returns the first item or null. `FindElements` returns an ordered collection that can be empty. Both reject non-element results. XPath paths and unions apply standard ordering and duplicate rules. Explicit sequences preserve repetitions.
+Both `XPathResolver` and `XPathElement` implement `IXPathSearchContext`.
+
+| Call | Result |
+| --- | --- |
+| `FindElement(xpath)` | First `XPathElement`, or `NoSuchElementException` |
+| `FindElements(xpath)` | Ordered collection of chainable elements, possibly empty |
+| `TryFindElement(xpath, out element)` | False and null only for an empty result |
+| `Evaluate(xpath)` | Sequence of native UIA elements or values |
+| `GetExecutionPlan(xpath)` | Strategy, reason and normalized XPath |
+
+An invalid expression or a locator selecting values raises `InvalidSelectorException` on the XPath-only search API. A lost UIA reference raises `StaleElementReferenceException`. The optional lookup propagates these errors. Resource restrictions and timeouts also propagate.
+
+The original `FindElement(nativeRoot, xpath)` and `FindElement(query)` return a native element or null. XPath paths and unions apply standard ordering and duplicate rules. Explicit sequences preserve repetitions.
 
 `Evaluate` returns an outer sequence of CLR objects. Elements become live UIA references. Other XML nodes return their string values. Atomic values use Saxon's CLR conversion. Maps become dictionaries with sequence values. Arrays become arrays of member sequences. Standalone function items are rendered as text. Higher-order calls run inside Saxon.
 
@@ -28,13 +40,13 @@ Bind dynamic data instead of interpolating it into a locator.
 ```csharp
 var query = new XPathQuery
 {
-    Root = window,
-    Context = group,
+    Root = window.NativeElement,
+    Context = group.NativeElement,
     Expression = ".//Button[@Name=$label]",
     Variables = new Dictionary<string, object> { ["label"] = "Save" },
     Namespaces = new Dictionary<string, string> { ["f"] = "http://www.w3.org/2005/xpath-functions" }
 };
-var matches = resolver.FindElements(query);
+var matches = driver.FindElements(query);
 ```
 
 Use simple unprefixed variable names. The context must belong to the configured tree. Keep bindings stable during execution.

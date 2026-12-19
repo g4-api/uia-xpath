@@ -16,13 +16,27 @@ namespace Uia.Xpath.Console
 
         private static void Main(string[] args)
         {
+            // Report malformed command lines and startup errors through the same console exit contract.
+            try
+            {
+                InvokeQueries(args);
+            }
+            catch (Exception e)
+            {
+                Terminal.Error.WriteLine(e.GetBaseException().Message);
+                Environment.ExitCode = 1;
+            }
+        }
+
+        private static void InvokeQueries(string[] args)
+        {
             // Resolve an explicit process window once so interactive queries retain the same boundary.
             var automation = new CUIAutomation8();
             var processName = GetOption(args, "--process");
-            var root = GetRoot(automation, processName);
+            var root = processName == null ? null : GetRoot(automation, processName);
 
             // Refuse a missing process rather than silently scanning every application on the desktop.
-            if (root == null)
+            if (processName != null && root == null)
             {
                 Terminal.Error.WriteLine($"No visible window for process '{processName}'.");
                 Environment.ExitCode = 1;
@@ -40,7 +54,8 @@ namespace Uia.Xpath.Console
             };
 
             // A supplied expression exits after one iteration, including a failed evaluation.
-            var resolver = new XPathResolver(options);
+            var resolver = new XPathResolver(automation, options);
+            IXPathSearchContext context = root == null ? resolver : resolver.Attach(root);
             var supplied = GetOption(args, "--xpath");
 
             do
@@ -61,18 +76,16 @@ namespace Uia.Xpath.Console
                 try
                 {
                     // Plan inspection validates the expression without traversing the UI tree.
-                    var query = new XPathQuery { Root = root, Expression = expression };
-
                     if (args.Contains("--explain"))
                     {
-                        Terminal.WriteLine(resolver.GetExecutionPlan(query));
+                        Terminal.WriteLine(context.GetExecutionPlan(expression));
                         continue;
                     }
 
                     // Print the public contract in a stable form without enumerating COM properties.
-                    IReadOnlyList<object> values = args.Contains("--evaluate")
-                        ? resolver.Evaluate(query)
-                        : resolver.FindElements(query);
+                    IEnumerable<object> values = args.Contains("--evaluate")
+                        ? context.Evaluate(expression)
+                        : context.FindElements(expression).Select(item => item.NativeElement);
 
                     // Avoid serializing opaque COM objects into the diagnostic stream.
                     foreach (var value in values)
@@ -96,14 +109,8 @@ namespace Uia.Xpath.Console
             while (supplied == null);
         }
 
-        private static IUIAutomationElement? GetRoot(CUIAutomation8 automation, string? processName)
+        private static IUIAutomationElement? GetRoot(IUIAutomation automation, string processName)
         {
-            // The desktop is an explicit default only when the user omitted the process selector.
-            if (processName == null)
-            {
-                return automation.GetRootElement();
-            }
-
             // Prefer the first visible window and retain only its UIA reference.
             var processes = Process.GetProcessesByName(processName);
 
@@ -127,7 +134,21 @@ namespace Uia.Xpath.Console
         {
             var index = Array.IndexOf(arguments, name);
 
-            return index < 0 ? null : arguments[index + 1];
+            // Missing values must never turn an explicit process name into a desktop-wide search.
+            if (index < 0)
+            {
+                return null;
+            }
+
+            var value = arguments.ElementAtOrDefault(index + 1);
+
+            if (string.IsNullOrWhiteSpace(value)
+                || value.StartsWith("--", StringComparison.Ordinal))
+            {
+                throw new ArgumentException($"Missing value for {name}.", nameof(arguments));
+            }
+
+            return value;
         }
 
         #endregion

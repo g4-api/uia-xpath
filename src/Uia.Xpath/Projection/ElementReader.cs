@@ -54,7 +54,7 @@ namespace Uia.Xpath.Projection
 
         #region *** Methods      ***
 
-        internal IUIAutomationCacheRequest NewCache(CUIAutomation8 automation)
+        internal IUIAutomationCacheRequest NewCache(IUIAutomation automation)
         {
             // Batch ordinary properties with navigation. Sensitive pattern values require a password check first.
             var cache = automation.CreateCacheRequest();

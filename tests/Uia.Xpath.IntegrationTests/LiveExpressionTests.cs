@@ -126,6 +126,14 @@ namespace Uia.Xpath.IntegrationTests
                 // Assert: compare against known UI data rather than a second call to the resolver.
                 var actual = results[0].ToString();
                 Assert.AreEqual(expected, actual, message);
+
+                // Assert: the chainable entry point retains the full XPath scalar contract.
+                var scoped = resolver.Attach(root).Evaluate(expression);
+
+                Assert.HasCount(1, scoped, message);
+                var boundValue = scoped[0].ToString();
+
+                Assert.AreEqual(expected, boundValue, message);
             }
         }
 
@@ -157,6 +165,11 @@ namespace Uia.Xpath.IntegrationTests
                 Assert.ThrowsExactly<UnauthorizedAccessException>(
                     action: () => resolver.Evaluate(root, expression)
                 );
+
+                // Assert: attaching a window never bypasses the resolver's resource policy.
+                var window = resolver.Attach(root);
+
+                Assert.ThrowsExactly<UnauthorizedAccessException>(() => window.Evaluate(expression));
             }
         }
 
@@ -196,6 +209,25 @@ namespace Uia.Xpath.IntegrationTests
             var sameElement = automation.CompareElements(first, matches[0]);
 
             Assert.AreNotEqual(0, sameElement);
+
+            // Assert: every bound result retains native identity, sequence position and repetition.
+            var window = resolver.Attach(root);
+            var scoped = window.FindElements(expression);
+
+            Assert.HasCount(matches.Count, scoped);
+            var boundFirst = window.FindElement(expression).NativeElement;
+
+            Assert.AreNotEqual(0, automation.CompareElements(first, boundFirst));
+
+            for (var index = 0; index < scoped.Count; index++)
+            {
+                var identity = automation.CompareElements(
+                    matches[index],
+                    scoped[index].NativeElement
+                );
+
+                Assert.AreNotEqual(0, identity);
+            }
         }
 
         [TestMethod(DisplayName = "Verify map and array members preserve live elements and empty sequences.")]
@@ -220,6 +252,13 @@ namespace Uia.Xpath.IntegrationTests
             var button = (IUIAutomationElement)items[0].Single();
 
             Assert.AreEqual("Other 0", button.CurrentName);
+
+            // Assert: nested values still use native COM elements for general evaluation.
+            var nested = (Dictionary<object, object[]>)resolver.Attach(root).Evaluate(Expression).Single();
+            var members = (object[][])nested["items"].Single();
+
+            Assert.IsEmpty(members[1]);
+            Assert.AreEqual("Other 0", ((IUIAutomationElement)members[0].Single()).CurrentName);
         }
 
         [TestMethod(DisplayName = "Verify malformed and mixed locators never return a partial result.")]
@@ -278,6 +317,11 @@ namespace Uia.Xpath.IntegrationTests
 
             // Assert: both branches contribute when their properties satisfy the locator.
             Assert.HasCount(expected, matches, expression);
+
+            // Assert: aliases and ObjectModel locators keep their behavior on the new API.
+            var scoped = resolver.Attach(root).FindElements(expression);
+
+            Assert.HasCount(expected, scoped, expression);
         }
     }
 }

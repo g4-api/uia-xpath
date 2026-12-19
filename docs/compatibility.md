@@ -10,9 +10,13 @@ The default mode is `XPathModes.Compatibility`. Set `XPathModes.Strict` for XPat
 | `.//Button` | Buttons below the group | Buttons below the group |
 | `.` | Current element | Current element |
 | `..` | Raw parent within the boundary in DriverDefault | Parent in the configured tree |
-| `/desktop/Window` | Desktop child windows | Ordinary absolute path |
+| `/desktop/Window` | Desktop child windows | Desktop child windows |
 
-Use a separate `Root` and `Context` when navigating to parents. The convenience overload uses its element as both. Only the leading compatibility markers `/root` and `/desktop` override that boundary.
+The driver and its `RootElement` start at the desktop. A desktop match belongs to the document rooted at the first raw UIA child of the desktop on its ancestry path. This is usually the application window. An element keeps that boundary as you chain calls. At the boundary, `FindElements("..")` is empty. Within the window, `..` and sibling axes can leave a row.
+
+A complete leading `/Desktop` segment, ignoring case, selects the resolver's automation root for that call. It works even when the previous element is stale. This extension also applies to strict mode and the native overloads. The older `/root` alias is available only in compatibility mode. Neither `//Desktop`, `/DesktopPane` nor a quoted string redirects a search.
+
+For the original native overloads, the supplied element is both root and context. To navigate to a parent with those overloads, supply separate `XPathQuery.Root` and `XPathQuery.Context` values.
 
 ## Nested scope
 
