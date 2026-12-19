@@ -14,9 +14,9 @@ In this module, you will:
 
 ## Step 1: Check the search boundary
 
-The driver starts at the desktop. Find the fixture window, then call `window.FindElement("//Group")`. That first group becomes your **context**. The window stays the **document root** for absolute paths and ancestor searches.
+Your UI Automation client starts at the desktop. The `Uia.Xpath` namespace adds search methods to the client and each native element. Find the fixture window, then call `window.FindByXpath("//Group")`. That first group becomes your **context**. The window stays the **document root** for absolute paths and ancestor searches.
 
-To leave that window, use `group.FindElement("/Desktop")`. You can append a path such as `/Desktop/Window[@Name='XPath fixture']`. This works in both modes and leaves the group unchanged.
+To leave that window, use `group.FindByXpath("/Desktop")`. You can append a path such as `/Desktop/Window[@Name='XPath fixture']`. This works in both modes and leaves the group unchanged.
 
 Open [ResolveContextTest in LiveTests.cs](../../tests/Uia.Xpath.IntegrationTests/LiveTests.cs) in your editor. Run just that test in PowerShell.
 
@@ -92,23 +92,25 @@ Paste this entire example into **Program.cs**. Save with **Ctrl+S** and return t
 ```csharp
 using Uia.Xpath;
 
+using UIAutomationClient;
+
 // Locate the same window in both modes without a process handle.
 const string WindowPath = "/Desktop/Window[@Name='XPath fixture']";
-var driver = new XPathResolver(new XPathResolverOptions { EnableDiagnostics = true });
-var strict = new XPathResolver(new XPathResolverOptions { Mode = XPathModes.Strict });
-var window = driver.FindElement(WindowPath);
-var group = window.FindElement("//Group");
-var strictGroup = strict.FindElement(WindowPath).FindElement(".//Group");
+var automation = new CUIAutomation8();
+var driver = automation.NewResolver(new XPathResolverOptions { EnableDiagnostics = true });
+var strict = new XPathResolver(automation, new XPathResolverOptions { Mode = XPathModes.Strict });
+var window = automation.FindByXpath(WindowPath);
+var group = window.FindByXpath("//Group");
 
 // Compare the same expression under two scoping policies.
-Console.WriteLine($"Compatibility = {group.FindElements("//Button").Count}");
-Console.WriteLine($"Strict = {strictGroup.FindElements("//Button").Count}");
+Console.WriteLine($"Compatibility = {group.FindAllByXpath("//Button").Count}");
+Console.WriteLine($"Strict = {group.FindAllByXpath("//Button", strict).Count}");
 
 // Keep user input separate from the expression, including quotes and slashes.
 var labels = new Dictionary<string, object> { ["label"] = "Save" };
 var lookup = new XPathQuery
 {
-    Root = window.NativeElement,
+    Root = window,
     Expression = "//Button[@Name=$label]",
     Variables = labels
 };
@@ -124,7 +126,7 @@ Console.WriteLine($"Second lookup = {other?.CurrentName}");
 Console.WriteLine($"Cache hit = {driver.LastDiagnostics?.CacheHit}");
 
 // General evaluation accepts a number as the final result.
-var count = window.Evaluate("count(//Button)").Single();
+var count = window.EvaluateXpath("count(//Button)").Single();
 Console.WriteLine($"All buttons = {count}");
 ```
 
@@ -134,7 +136,9 @@ Run the project and compare the six lines below.
 dotnet run --project $sample -c Release
 ```
 
-The XPath-only `FindElement` returns a chainable control or throws `NoSuchElementException`. For optional controls, use `group.TryFindElement("//Button", out var button)`. The advanced `XPathQuery` overload accepts bindings and returns a native element or null. To repeat the example with a different label, change the dictionary value and run the project again.
+The first search uses the resolver you installed with `NewResolver`. The group inherits it. Passing `strict` changes that call and any newly returned references. Try the first call again to confirm the group still sees two buttons.
+
+`FindByXpath` returns an `IUIAutomationElement` or throws `NoSuchElementException`. Read `group.CurrentName` to see its native UIA name. For optional controls, use `group.TryFindByXpath("//Button", out var button)`. The advanced `XPathQuery` overload accepts bindings and returns a native element or null. To repeat the example with a different label, change the dictionary value and run the project again.
 
 > **💡 Tip:** If a control disappears between lookup and use, reacquire it from the current window. The resolver returns live references, so a provider can invalidate them.
 

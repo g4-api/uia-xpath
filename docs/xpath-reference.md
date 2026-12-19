@@ -17,6 +17,19 @@
 
 ## Result contract
 
+Import `Uia.Xpath` to enable these methods on `IUIAutomation` (including `CUIAutomation8`) and `IUIAutomationElement`.
+
+| Extension | Result |
+| --- | --- |
+| `FindByXpath(xpath)` | First native `IUIAutomationElement`, or `NoSuchElementException` |
+| `FindAllByXpath(xpath)` | Ordered `IReadOnlyList<IUIAutomationElement>`, possibly empty |
+| `TryFindByXpath(xpath, out match)` | False and null only for an empty result |
+| `EvaluateXpath(xpath)` | Native controls or values, including maps and arrays |
+
+Each method also accepts a resolver immediately after the XPath, as in `row.TryFindByXpath(xpath, strict, out var match)`. A null override uses the default. See [resolver inheritance](architecture.md#search-contexts) for reused references and [migration](migration.md) for native acquisition.
+
+### Original API
+
 Both `XPathResolver` and `XPathElement` implement `IXPathSearchContext`.
 
 | Call | Result |
@@ -31,17 +44,18 @@ An invalid expression or a locator selecting values raises `InvalidSelectorExcep
 
 The original `FindElement(nativeRoot, xpath)` and `FindElement(query)` return a native element or null. XPath paths and unions apply standard ordering and duplicate rules. Explicit sequences preserve repetitions.
 
-`Evaluate` returns an outer sequence of CLR objects. Elements become live UIA references. Other XML nodes return their string values. Atomic values use Saxon's CLR conversion. Maps become dictionaries with sequence values. Arrays become arrays of member sequences. Standalone function items are rendered as text. Higher-order calls run inside Saxon.
+`EvaluateXpath` and `Evaluate` return an outer sequence of CLR objects. Elements become live UIA references. Other XML nodes return their string values. Atomic values use Saxon's CLR conversion. Maps become dictionaries with sequence values. Arrays become arrays of member sequences. Standalone function items are rendered as text. Higher-order calls run inside Saxon.
 
 ## Variables and namespaces
 
 Bind dynamic data instead of interpolating it into a locator.
 
 ```csharp
+var driver = automation.NewResolver();
 var query = new XPathQuery
 {
-    Root = window.NativeElement,
-    Context = group.NativeElement,
+    Root = window,
+    Context = group,
     Expression = ".//Button[@Name=$label]",
     Variables = new Dictionary<string, object> { ["label"] = "Save" },
     Namespaces = new Dictionary<string, string> { ["f"] = "http://www.w3.org/2005/xpath-functions" }

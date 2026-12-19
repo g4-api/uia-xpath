@@ -134,6 +134,14 @@ namespace Uia.Xpath.IntegrationTests
                 var boundValue = scoped[0].ToString();
 
                 Assert.AreEqual(expected, boundValue, message);
+
+                // Assert: native extensions apply the same explicit mode to each scalar expression.
+                var native = root.EvaluateXpath(expression, resolver);
+
+                Assert.HasCount(1, native, message);
+                var nativeValue = native[0].ToString();
+
+                Assert.AreEqual(expected, nativeValue, message);
             }
         }
 
@@ -170,6 +178,9 @@ namespace Uia.Xpath.IntegrationTests
                 var window = resolver.Attach(root);
 
                 Assert.ThrowsExactly<UnauthorizedAccessException>(() => window.Evaluate(expression));
+                Assert.ThrowsExactly<UnauthorizedAccessException>(
+                    action: () => root.EvaluateXpath(expression, resolver)
+                );
             }
         }
 
@@ -219,6 +230,13 @@ namespace Uia.Xpath.IntegrationTests
 
             Assert.AreNotEqual(0, automation.CompareElements(first, boundFirst));
 
+            // Assert: the native surface returns the same sequence and the same first match.
+            var native = root.FindAllByXpath(expression);
+            var selected = root.FindByXpath(expression);
+
+            Assert.HasCount(matches.Count, native);
+            Assert.AreNotEqual(0, automation.CompareElements(first, selected));
+
             for (var index = 0; index < scoped.Count; index++)
             {
                 var identity = automation.CompareElements(
@@ -227,6 +245,7 @@ namespace Uia.Xpath.IntegrationTests
                 );
 
                 Assert.AreNotEqual(0, identity);
+                Assert.AreNotEqual(0, automation.CompareElements(matches[index], native[index]));
             }
         }
 
@@ -322,6 +341,9 @@ namespace Uia.Xpath.IntegrationTests
             var scoped = resolver.Attach(root).FindElements(expression);
 
             Assert.HasCount(expected, scoped, expression);
+            var native = root.FindAllByXpath(expression);
+
+            Assert.HasCount(expected, native, expression);
         }
     }
 }

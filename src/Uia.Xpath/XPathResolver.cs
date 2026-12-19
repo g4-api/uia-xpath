@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 
+using Uia.Xpath.Context;
 using Uia.Xpath.Evaluation;
 using Uia.Xpath.Execution;
 using Uia.Xpath.Planning;
@@ -25,7 +26,10 @@ namespace Uia.Xpath
         private readonly IUIAutomation _automation;
 
         // Native overloads can operate on a supplied root without fetching the desktop.
-        private readonly Lazy<XPathElement> _desktop;
+        private readonly Lazy<ElementContext> _desktop;
+
+        // The original API guarantees stable wrapper identity for repeated desktop lookups.
+        private readonly Lazy<XPathElement> _root;
 
         // A resolver owns its static configuration and bounded compiled expression cache.
         private readonly XPathResolverOptions _options;
@@ -86,13 +90,16 @@ namespace Uia.Xpath
             _automation = automation;
             _cache = new QueryPlanCache(options, new SaxonEvaluator());
             _options = options;
-            _desktop = new Lazy<XPathElement>(() =>
+            _desktop = new Lazy<ElementContext>(() =>
             {
-                // A single wrapper provides reference identity for all explicit desktop redirects.
+                // Reuse the client desktop for explicit redirects from any native or wrapped control.
                 var root = _automation.GetRootElement();
 
-                return new XPathElement(this, root, root);
+                return new ElementContext(this, root, root);
             });
+
+            // Allocate a compatibility wrapper only when a caller uses the original API.
+            _root = new Lazy<XPathElement>(() => new XPathElement(Desktop));
         }
 
         #endregion
@@ -107,7 +114,10 @@ namespace Uia.Xpath
         /// <summary>
         /// Gets the desktop search context of this automation instance.
         /// </summary>
-        public XPathElement RootElement => _desktop.Value;
+        public XPathElement RootElement => _root.Value;
+
+        // Native extensions use the desktop directly without allocating public wrappers.
+        internal ElementContext Desktop => _desktop.Value;
 
         // The compatibility alias /root is intentionally disabled in strict mode.
         internal bool IsCompatible => _options.Mode == XPathModes.Compatibility;
@@ -125,10 +135,21 @@ namespace Uia.Xpath
         {
             ArgumentNullException.ThrowIfNull(argument: element);
 
+            // Preserve immediate validation for callers that explicitly attach a native control.
+            var document = GetDocument(element);
+
+            return ReferenceEquals(document, Desktop.NativeElement)
+                ? RootElement
+                : new XPathElement(new ElementContext(this, element, document));
+        }
+
+        // Determine the original window once for controls acquired outside the XPath extensions.
+        internal IUIAutomationElement GetDocument(IUIAutomationElement element)
+        {
             try
             {
                 // Walk raw parents once so a direct desktop lookup and a chained lookup agree on scope.
-                var desktop = RootElement.NativeElement;
+                var desktop = Desktop.NativeElement;
                 var walker = _automation.RawViewWalker;
                 var current = element;
 
@@ -136,7 +157,7 @@ namespace Uia.Xpath
                 {
                     if (_automation.CompareElements(current, desktop) != 0)
                     {
-                        return RootElement;
+                        return desktop;
                     }
 
                     // A top-level child bounds strict paths and reverse axes in subsequent calls.
@@ -144,13 +165,16 @@ namespace Uia.Xpath
 
                     if (parent == null)
                     {
+                        // Some providers report no parent when a window closes. Probe for UIA's stale error.
+                        _ = current.CurrentProcessId;
+
                         const string Message = "The element is outside this automation desktop.";
                         throw new InvalidOperationException(Message);
                     }
 
                     if (_automation.CompareElements(parent, desktop) != 0)
                     {
-                        return new XPathElement(this, current, element);
+                        return current;
                     }
 
                     current = parent;

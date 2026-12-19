@@ -1,26 +1,45 @@
 # Integration and dependencies
 
-## Upgrade from the native API
+## Extend an existing UIA client
 
-Existing calls such as `resolver.FindElement(nativeWindow, xpath)` retain their native return types and empty-result behavior. The explicit `/Desktop` prefix now reaches the automation desktop in strict mode too. Use the following pattern when your application already owns an automation client and a live window.
+Import `Uia.Xpath` alongside `UIAutomationClient`. If you already have a window handle, attach your client’s settings to its native element once.
 
 ```csharp
-var driver = new XPathResolver(automation);
-var window = driver.Attach(nativeWindow);
+var automation = new CUIAutomation8();
+var options = new XPathResolverOptions { EnableDiagnostics = true };
+var resolver = automation.NewResolver(options);
+var window = automation.ElementFromHandle(handle);
+automation.AttachResolver(window);
 
-if (window.TryFindElement("//Button[@Name='Save']", out var save))
+if (window.TryFindByXpath("//Button[@Name='Save']", out var save))
 {
-    Console.WriteLine(save.NativeElement.CurrentAutomationId);
+    Console.WriteLine(save.CurrentAutomationId);
+    Console.WriteLine(resolver.LastDiagnostics?.Strategy);
 }
 ```
 
-Keep the automation client alive while its contexts are in use. Run UIA work on a client thread separate from the target UI thread. Reuse the resolver on that thread for compiled plans. No process-wide registry holds application windows.
+An independently acquired UIA reference has no link back to its creating client. If you skip attachment, the first implicit search creates a separate driver-compatible resolver. You can pass `window.FindByXpath("//Button", resolver)` to override one search. Its new results inherit the override. A previously associated reference retains its settings.
+
+## Migrate a wrapped search
+
+| Existing call | Native extension |
+| --- | --- |
+| `new XPathResolver(automation, options)` | `automation.NewResolver(options)` installs the default |
+| `driver.FindElement(xpath)` | `automation.FindByXpath(xpath)` |
+| `driver.Attach(nativeWindow)` | `automation.AttachResolver(nativeWindow)` |
+| `row.FindElements(xpath)` | `row.FindAllByXpath(xpath)` |
+| `save.NativeElement.CurrentName` | `save.CurrentName` |
+| `row.Evaluate(xpath)` | `row.EvaluateXpath(xpath)` |
+
+All original overloads remain available. In particular, `resolver.FindElement(nativeWindow, xpath)` still returns null for an empty result. The new `FindByXpath` throws `NoSuchElementException` for that case. Use `TryFindByXpath` when absence is expected.
+
+Keep UIA work on a client thread separate from the target UI thread. Reuse the client for compiled plans.
 
 ## Adopt the resolver
 
 1. Run `dotnet add package Uia.Xpath` in your Windows project. For source builds, reference the [library project](../src/Uia.Xpath/Uia.Xpath.csproj) and the bundled UIAutomationClient interop assembly.
-2. Create a resolver for each configuration and reuse it across queries.
-3. Call `driver.Attach(nativeWindow)` for a session window. Use `XPathQuery` when a call needs variables, namespaces, a different view or cancellation.
+2. Use the automatic default or call `automation.NewResolver(options)` for custom settings.
+3. Call `automation.AttachResolver(nativeWindow)` for a session window. Use `XPathQuery` when a call needs variables, namespaces, a different view or cancellation.
 4. Dispatch OCR and coordinate locators separately.
 5. Convert returned UIA objects into the host's element models and assign session identifiers there.
 6. Map empty results, invalid XPath, unavailable elements, timeouts and cancellation to the host's protocol responses.

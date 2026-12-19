@@ -40,7 +40,7 @@ namespace Uia.Xpath.Benchmarks
                 using var fixture = new Fixture(size);
                 var root = automation.ElementFromHandle(fixture.Handle);
 
-                MeasureTree($"Fixture-{size}", root);
+                MeasureTree(automation, $"Fixture-{size}", root);
             }
 
             // Optional applications remain open after their process handles are released.
@@ -78,7 +78,7 @@ namespace Uia.Xpath.Benchmarks
                     var target = isFrameHost ? "Calculator" : processName;
                     var window = automation.ElementFromHandle(handle);
 
-                    MeasureTree(target, window);
+                    MeasureTree(automation, target, window);
 
                     break;
                 }
@@ -94,7 +94,11 @@ namespace Uia.Xpath.Benchmarks
         }
 
         // The reference pass establishes expected identities before any timed query starts.
-        private static void MeasureTree(string target, IUIAutomationElement root)
+        private static void MeasureTree(
+            IUIAutomation automation,
+            string target,
+            IUIAutomationElement root
+        )
         {
             // Compare identities against the full XPath path, independent of the timed resolver.
             var reference = new XPathResolver(new XPathResolverOptions { EnableOptimization = false });
@@ -138,7 +142,7 @@ namespace Uia.Xpath.Benchmarks
                         EnableDiagnostics = true
                     };
 
-                    var resolver = new XPathResolver(options);
+                    var resolver = new XPathResolver(automation, options);
 
                     // Attach once so timed lookups measure the same window-scoped API as application code.
                     var window = resolver.Attach(root);
@@ -148,7 +152,22 @@ namespace Uia.Xpath.Benchmarks
                         expression,
                         expected,
                         () => [.. window.FindElements(expression).Select(item => item.NativeElement)],
-                        () => resolver.LastDiagnostics
+                        () => resolver.LastDiagnostics,
+                        "Wrapper"
+                    );
+
+                    // Give extensions a separate cold cache and resolve the window before timing.
+                    var native = automation.NewResolver(options);
+                    automation.AttachResolver(root);
+                    _ = root.FindByXpath(".");
+
+                    MeasureQuery(
+                        target,
+                        expression,
+                        expected,
+                        () => root.FindAllByXpath(expression),
+                        () => native.LastDiagnostics,
+                        "Extension"
                     );
                 }
             }
@@ -170,7 +189,7 @@ namespace Uia.Xpath.Benchmarks
             var locator = new LocationStrategyModel { Using = "xpath", Value = expression };
 
             // Force enumeration inside the timed delegate, matching the materialized resolver contract.
-            MeasureQuery(target, expression, expected, FindDriverElements, () => null);
+            MeasureQuery(target, expression, expected, FindDriverElements, () => null, "Driver");
 
             return;
 
@@ -190,7 +209,8 @@ namespace Uia.Xpath.Benchmarks
             string expression,
             string[] expected,
             Func<IEnumerable<IUIAutomationElement>> find,
-            Func<XPathDiagnostics?> diagnostics
+            Func<XPathDiagnostics?> diagnostics,
+            string api
         )
         {
             // Exclude ID serialization and comparison from provider latency and allocation counts.
@@ -222,7 +242,8 @@ namespace Uia.Xpath.Benchmarks
             var median = (samples[4] + samples[5]) / 2;
 
             // Leave unavailable server counters empty so they cannot be mistaken for zero work.
-            var row = $"{target},\"{expression}\",{report?.Strategy ?? "Driver"},{result.Count()}," +
+            var engine = report == null ? api : $"{api}-{report.Strategy}";
+            var row = $"{target},\"{expression}\",{engine},{result.Count()}," +
                 $"{cold:F3},{median:F3},{samples[^1]:F3},{bytes / samples.Length}," +
                 $"{report?.VisitedNodes},{report?.PropertyReads},{correct}";
 

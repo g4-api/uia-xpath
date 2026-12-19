@@ -54,8 +54,8 @@ namespace Uia.Xpath.Console
             };
 
             // A supplied expression exits after one iteration, including a failed evaluation.
-            var resolver = new XPathResolver(automation, options);
-            IXPathSearchContext context = root == null ? resolver : resolver.Attach(root);
+            var resolver = automation.NewResolver(options);
+            var context = root == null ? automation.FindByXpath("/Desktop") : automation.AttachResolver(root);
             var supplied = GetOption(args, "--xpath");
 
             do
@@ -78,14 +78,15 @@ namespace Uia.Xpath.Console
                     // Plan inspection validates the expression without traversing the UI tree.
                     if (args.Contains("--explain"))
                     {
-                        Terminal.WriteLine(context.GetExecutionPlan(expression));
+                        var plan = resolver.Attach(context).GetExecutionPlan(expression);
+                        Terminal.WriteLine(plan);
                         continue;
                     }
 
                     // Print the public contract in a stable form without enumerating COM properties.
                     IEnumerable<object> values = args.Contains("--evaluate")
-                        ? context.Evaluate(expression)
-                        : context.FindElements(expression).Select(item => item.NativeElement);
+                        ? context.EvaluateXpath(expression)
+                        : context.FindAllByXpath(expression);
 
                     // Avoid serializing opaque COM objects into the diagnostic stream.
                     foreach (var value in values)

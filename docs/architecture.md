@@ -2,7 +2,14 @@
 
 ## Search contexts
 
-One `XPathResolver` owns a UIA client reference, a lazy desktop wrapper and a bounded plan cache. An injected client remains owned by the host. Each `XPathElement` carries its resolver, its current native element and its document root. The [scope rules](compatibility.md) describe how calls choose a starting node.
+The public extensions live in `Uia.Xpath` so one import enables XPath on both UIA interfaces. Each `XPathResolver` holds a client reference, a lazy desktop context and a bounded plan cache. The host owns an injected client. Both the native API and the original `XPathElement` API use the same internal `ElementContext` to apply the [scope rules](compatibility.md).
+
+`ResolverRegistry` uses two `ConditionalWeakTable` instances. One maps an automation client to its default resolver. The other maps a managed element reference to its context. Neither table keeps an otherwise unreachable key alive. A new managed proxy for the same Windows control can have a different association. UIA runtime IDs never act as registry keys.
+
+1. An explicit resolver wins for this call. Otherwise the registry uses the receiver’s association or creates a driver-compatible default.
+2. A newly selected reference inherits the effective resolver, including elements in XPath maps and arrays.
+3. A reference already in the registry keeps its settings, including when a query selects itself. Use `automation.AttachResolver(element)` to reassign it deliberately.
+4. Calling `automation.NewResolver(options)` replaces the client default. Previously returned references keep their original settings. An invalid configuration leaves the working default in place.
 
 The resolver discovers a desktop match's top-level ancestor using the raw walker. Searches inside that window inherit the document. An explicit desktop directive selects the desktop before any access to the old control, so that lookup survives a stale receiver.
 
@@ -34,4 +41,4 @@ The default traversal budget is 50,000 managed nodes, 256 levels and 30 seconds.
 
 The evaluator rejects external resource requests and blocks functions that read documents, collections, JSON, text or environment variables. Dynamic function lookup, XML parsing and transformation entry points are restricted. Use process isolation and operating system resource limits before accepting untrusted remote expressions.
 
-UIA exposes a changing tree. The resolver translates UIA element-unavailable failures into an invalid operation with the original COM exception attached. Retry with a fresh root when appropriate. A query cannot see virtualized items the provider has not exposed.
+UIA exposes a changing tree. Native extensions and bound searches report `StaleElementReferenceException` when UIA reports an unavailable control. The original raw overloads preserve `InvalidOperationException`. Retry with a fresh root when appropriate. A query cannot see virtualized items the provider has not exposed.

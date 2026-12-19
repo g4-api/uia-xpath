@@ -22,7 +22,9 @@ The comparison measures current-thread managed allocations and excludes identity
 
 ## Current benchmark
 
-The saved table predates the chainable API. The live harness now attaches each window once before timing `window.FindElements(expression)`. It compares the ordered native identities against the original full evaluator. Results include the cost of creating and reading the returned wrappers. Desktop discovery and attachment are outside the timed interval.
+The saved table predates the native extensions. The current harness compares `window.FindAllByXpath(expression)` with `window.FindElements(expression)` on the same window. The engine column identifies the API and plan, for example `Extension-Native` and `Wrapper-Native`. Each API gets a separate resolver. Window discovery and attachment happen before timing.
+
+The extension measurements include associating returned native references with their resolver. Wrapper measurements include extracting each native element. Both paths compare every ordered runtime ID with a full evaluation outside the timed interval. Compare matching target, expression and strategy rows. A single run cannot establish a general speed advantage.
 
 ## Reproduce
 

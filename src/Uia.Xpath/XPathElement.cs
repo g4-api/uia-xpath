@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 
-using Uia.Xpath.Planning;
+using Uia.Xpath.Context;
 
 using UIAutomationClient;
 
@@ -14,25 +14,18 @@ namespace Uia.Xpath
     {
         #region *** Fields       ***
 
-        // All descendants share one automation client, configuration and bounded plan cache.
-        private readonly XPathResolver _resolver;
-
-        // Reverse axes and strict absolute paths need the original document even after several lookups.
-        private readonly IUIAutomationElement _document;
+        // Both public entry points share the same document and query construction rules.
+        private readonly ElementContext _context;
 
         #endregion
 
         #region *** Constructors ***
 
-        internal XPathElement(
-            XPathResolver resolver,
-            IUIAutomationElement document,
-            IUIAutomationElement element
-        )
+        internal XPathElement(ElementContext context)
         {
-            _resolver = resolver;
-            _document = document;
-            NativeElement = element;
+            // Preserve the published read-only property while sharing search behavior with native calls.
+            _context = context;
+            NativeElement = context.NativeElement;
         }
 
         #endregion
@@ -43,9 +36,6 @@ namespace Uia.Xpath
         /// Exposes the live COM element for host-specific patterns, properties and actions.
         /// </summary>
         public IUIAutomationElement NativeElement { get; }
-
-        // Only the session's actual desktop wrapper can establish a new window boundary.
-        internal bool IsDesktop => ReferenceEquals(this, _resolver.RootElement);
 
         #endregion
 
@@ -67,19 +57,19 @@ namespace Uia.Xpath
         public IReadOnlyList<XPathElement> FindElements(string xpath)
         {
             // Preserve sequence order and duplicates when binding live results for further searches.
-            var query = NewQuery(xpath);
-            var matches = _resolver.FindElements(query);
+            var query = _context.NewQuery(xpath);
+            var matches = _context.Resolver.FindElements(query);
 
-            return [.. matches.Select(element => query.Origin!.Bind(element))];
+            return [.. matches.Select(element => Bind(query.Origin!, element))];
         }
 
         /// <inheritdoc />
         public bool TryFindElement(string xpath, [NotNullWhen(true)] out XPathElement? element)
         {
             // Keep native FindFirst available and propagate all failures except an empty result.
-            var query = NewQuery(xpath);
-            var match = _resolver.FindElement(query);
-            element = match == null ? null : query.Origin!.Bind(match);
+            var query = _context.NewQuery(xpath);
+            var match = _context.Resolver.FindElement(query);
+            element = match == null ? null : Bind(query.Origin!, match);
 
             return element != null;
         }
@@ -87,49 +77,26 @@ namespace Uia.Xpath
         /// <inheritdoc />
         public IReadOnlyList<object> Evaluate(string xpath)
         {
-            return _resolver.Evaluate(NewQuery(xpath));
+            return _context.Resolver.Evaluate(_context.NewQuery(xpath));
         }
 
         /// <inheritdoc />
         public string GetExecutionPlan(string xpath)
         {
-            return _resolver.GetExecutionPlan(NewQuery(xpath));
+            return _context.Resolver.GetExecutionPlan(_context.NewQuery(xpath));
         }
 
-        private XPathElement Bind(IUIAutomationElement element)
+        private XPathElement Bind(ElementContext origin, IUIAutomationElement element)
         {
-            // Desktop matches can belong to different applications. Local matches inherit their window.
-            if (ReferenceEquals(element, NativeElement))
+            // Keep the wrapper identity contract for self and desktop while sharing native scope logic.
+            var context = origin.Bind(element);
+
+            if (ReferenceEquals(context, _context))
             {
                 return this;
             }
 
-            return IsDesktop
-                ? _resolver.Attach(element)
-                : new XPathElement(_resolver, _document, element);
-        }
-
-        private XPathQuery NewQuery(string xpath)
-        {
-            // Choose the origin before accessing a potentially stale control.
-            if (string.IsNullOrWhiteSpace(xpath))
-            {
-                const string Message = "An XPath expression is required.";
-                throw new InvalidSelectorException(Message, innerException: null);
-            }
-
-            // A desktop directive changes this invocation only. The receiver keeps its original scope.
-            var path = QueryPlanner.GetDesktopPath(xpath.Trim(), _resolver.IsCompatible);
-            var origin = path == null ? this : _resolver.RootElement;
-            var atRoot = ReferenceEquals(origin.NativeElement, origin._document);
-
-            return new XPathQuery
-            {
-                Origin = origin,
-                Root = origin._document,
-                Context = atRoot ? null : origin.NativeElement,
-                Expression = path ?? xpath
-            };
+            return context.IsDesktop ? context.Resolver.RootElement : new XPathElement(context);
         }
 
         #endregion

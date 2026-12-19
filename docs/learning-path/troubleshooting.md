@@ -75,9 +75,9 @@ Review [Module 3](03-navigate-the-tree.md) for the effect of parentheses and rel
 
 **Fix:**
 
-1. Check the current window title and use `TryFindElement` for an optional match.
-2. After a window closes or redraws, locate it again with `driver.FindElement("/Desktop/Window[@Name='XPath fixture']")`.
-3. Repeat the search from the new window. A leading `/Desktop` also works on a stale wrapper.
+1. Check the current window title and use `TryFindByXpath` for an optional match.
+2. After a window closes or redraws, locate it again with `automation.FindByXpath("/Desktop/Window[@Name='XPath fixture']")`.
+3. Repeat the search from the new window. A leading `/Desktop` also works on a stale native reference.
 
 ## A value expression fails as a locator
 
@@ -88,7 +88,7 @@ Review [Module 3](03-navigate-the-tree.md) for the effect of parentheses and rel
 **Fix:**
 
 1. Run `& $cli @query 'count(//Button)'` and check for `4`.
-2. In C#, use `Evaluate` for numbers, strings, maps and arrays. Use `FindElement` or `FindElements` for controls.
+2. In C#, use `EvaluateXpath` for numbers, strings, maps and arrays. Use `FindByXpath` or `FindAllByXpath` for controls.
 3. If you need to act on a button, remove the final `/@Name` from the locator and read `CurrentName` from the returned element.
 
 See [Module 2](02-find-elements.md).
@@ -134,6 +134,18 @@ See [Module 6](06-test-and-measure.md).
 3. For external data, read it in trusted application code and pass the needed value as a variable. A timeout increase cannot enable a blocked function.
 
 The default timeout is cooperative. A synchronous provider call can run past it. See [resource boundaries](../architecture.md#resource-boundaries).
+
+## A native control uses the default mode
+
+**Symptom:** You set strict mode on the client, but a group obtained with `FindFirst` only sees its own buttons.
+
+**Cause:** The native reference does not identify the client that created it. An unassociated control gets a separate default resolver.
+
+**Fix:**
+
+1. Call `automation.AttachResolver(group)` to use the client’s current resolver.
+2. Run `group.FindAllByXpath("//Button")` again, or pass an explicit resolver for a single search.
+3. Compare the results with [Module 5](05-use-the-api.md).
 
 ---
 

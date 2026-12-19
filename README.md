@@ -1,6 +1,6 @@
 # Uia.Xpath
 
-Search live Windows UI Automation (UIA) trees with XPath 3.1. The standalone .NET 10 library returns chainable controls with access to their live COM elements. The console supports interactive queries and execution diagnostics.
+Search live Windows UI Automation (UIA) trees with XPath 3.1. The .NET 10 library adds XPath methods directly to `IUIAutomation` and `IUIAutomationElement` through C# extensions. The console supports interactive queries and execution diagnostics.
 
 **New to Uia.Xpath?** Follow the [six-module learning path](docs/learning-path/README.md) to find the right **Save** button in a two-row Windows form, run a C# example and compare query strategies. Each step includes a screenshot and an expected result.
 
@@ -43,23 +43,42 @@ using System.Linq;
 
 using Uia.Xpath;
 
+using UIAutomationClient;
+
 // Start at the desktop and locate a top-level window by its accessible name.
-var driver = new XPathResolver();
-var window = driver.FindElement("/Window[@Name='XPath fixture']");
-var row = window.FindElement("//Group[@Name='Row 1']");
-var save = row.FindElement("//Button[@Name='Save']");
+var automation = new CUIAutomation8();
+var window = automation.FindByXpath("/Window[@Name='XPath fixture']");
+var row = window.FindByXpath("//Group[@Name='Row 1']");
+var save = row.FindByXpath("//Button[@Name='Save']");
 
 // The same controls support parent navigation and an explicit desktop redirect.
-Console.WriteLine(save.NativeElement.CurrentAutomationId);
-Console.WriteLine(save.FindElement("..").NativeElement.CurrentName);
-Console.WriteLine(row.FindElements("//Button").Count);
-Console.WriteLine(window.Evaluate("count(//Button)").Single());
-var desktop = save.FindElement("/Desktop");
+Console.WriteLine(save.CurrentAutomationId);
+Console.WriteLine(save.FindByXpath("..").CurrentName);
+Console.WriteLine(row.FindAllByXpath("//Button").Count);
+Console.WriteLine(window.EvaluateXpath("count(//Button)").Single());
+var desktop = save.FindByXpath("/Desktop");
 ```
 
-The output is `save1`, `Row 1`, `2` and `4`. The resolver and every returned control implement `IXPathSearchContext`. You can pass either to the same search method. Use `TryFindElement` when an empty result is expected.
+The output is `save1`, `Row 1`, `2` and `4`. Each result is an `IUIAutomationElement`. You can read native properties, use UIA patterns or continue the search. Use `TryFindByXpath` for an optional match.
 
 A leading `/Desktop` starts a fresh search at the automation root, even from a closed window. Prefer `/Window` for desktop child windows in compatibility mode and `/Desktop/Window` in either mode. See [scope rules](docs/compatibility.md) and [return types](docs/xpath-reference.md).
+
+## Configure searches
+
+The first search creates a driver-compatible resolver automatically. To configure a client, call `NewResolver` before locating controls. An explicit resolver overrides one search and follows newly returned references.
+
+```csharp
+var resolver = automation.NewResolver(new XPathResolverOptions { EnableDiagnostics = true });
+var strict = new XPathResolver(automation, new XPathResolverOptions { Mode = XPathModes.Strict });
+var group = automation.FindByXpath("/Desktop/Window[@Name='XPath fixture']//Group");
+
+Console.WriteLine(group.FindAllByXpath("//Button", strict).Count);
+Console.WriteLine(group.FindAllByXpath("//Button").Count);
+```
+
+The two-row fixture prints `4` and then `2`. The override leaves the group’s own settings unchanged.
+
+UIA does not expose the creating client on a native element. For a window obtained through `ElementFromHandle` or `FindFirst`, use `automation.AttachResolver(window)` to share the client’s settings. Otherwise an unassociated control gets its own default. A managed reference keeps its existing resolver when a search returns it again.
 
 ## Guides
 

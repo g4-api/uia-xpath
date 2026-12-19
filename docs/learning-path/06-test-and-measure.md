@@ -80,6 +80,8 @@ $measurements | Group-Object target | Format-Table Name, Count
 $measurements | Where-Object { $_.engine -ne 'Driver' -and $_.correct -ne 'True' }
 ```
 
+The **engine** column pairs the API with its strategy. Compare `Extension-Native` with `Wrapper-Native` for the same target and expression. The saved comparison in Step 3 uses the original strategy names.
+
 First confirm that **Fixture-2** and **Fixture-10** have rows. The final command lists unexpected differences from the full evaluator. No output on that line means all measured resolver rows agreed. The number of rows can vary with open applications and driver availability.
 
 Close the original fixture using its saved process handle. The temporary C# project remains in `$sample` for further experiments.
