@@ -34,6 +34,13 @@ A search on the automation client starts at the desktop. A search on a native el
 
 In the default compatibility mode, `row.FindAllByXpath("//Button")` searches below that row. Strict mode starts `//Button` at the enclosing document. Use `.//Button` to stay below the row in both modes.
 
+## Query pattern properties
+
+In compatibility mode, `window.FindAllByXpath("//Button[@Legacy.Name='Save']")` reads the legacy accessibility name.
+Use `@LegacyIAccessibleName` in strict mode. You can check pattern availability with `@Invoke.IsAvailable='true'`,
+filter by `@BoundingRectangle.Width` or read selections with `parse-json(@Text.Selection)`.
+The [property reference](https://github.com/g4-api/uia-xpath/blob/main/docs/property-aliases.md) lists all supported aliases.
+
 ## Configure searches
 
 The first search creates a driver-compatible resolver automatically. To configure a client, call `NewResolver` before locating controls. An explicit resolver overrides one search and follows newly returned references.

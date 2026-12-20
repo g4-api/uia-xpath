@@ -77,7 +77,7 @@ namespace Uia.Xpath.Execution
             _report = report;
 
             // Batch only the properties requested by the compiled expression.
-            _reader = new ElementReader(plan.Attributes, plan.IncludeText, report);
+            _reader = new ElementReader(plan, report, options, TestLimits);
             _cache = _reader.NewCache(_automation);
 
             // Preserve the legacy raw ObjectModel path unless the caller selected a specific view.

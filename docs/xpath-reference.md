@@ -15,6 +15,14 @@
 | `for $b in //Button return upper-case($b/@Name)` | Uppercase labels |
 | `map{'buttons': array { //Button }}` | Map containing an array of live buttons |
 
+## Pattern properties
+
+Use `//Button[@Legacy.Name='Save']` to search by the legacy accessibility name in compatibility mode.
+The same expression in strict mode uses `//Button[@LegacyIAccessibleName='Save']`.
+Use `//Edit[@Text.IsAvailable='true' and contains(@Text.DocumentRange, 'Invoice')]` for document text.
+Use `//Button[@BoundingRectangle.Width > 80 and @ClickablePoint.X]` to require a wide button with a clickable point.
+See the [pattern property reference](property-aliases.md) for all canonical names and dotted aliases.
+
 ## Result contract
 
 Import `Uia.Xpath` to enable these methods on `IUIAutomation` (including `CUIAutomation8`) and `IUIAutomationElement`.

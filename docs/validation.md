@@ -4,12 +4,24 @@
 
 | Suite | Tests | Coverage |
 | --- | ---: | --- |
-| Unit | 40 | All thirteen axes, predicates, sets, functions, maps, arrays, higher-order expressions and resource policy |
-| Compatibility | 18 | Aliases, root markers, current and parent steps, quoted literals and ObjectModel |
-| Integration | 138 | All axes on live controls, complex predicates, sequences, security, aliases and provider lifecycle |
-| Total | 196 | All cases passed in the Release run with zero skips |
+| Unit | 57 | All thirteen axes, predicates, sets, functions, maps, arrays, higher-order expressions and resource policy |
+| Compatibility | 27 | Aliases, root markers, current and parent steps, quoted literals and ObjectModel |
+| Integration | 188 | All axes on live controls, complex predicates, sequences, security, aliases and provider lifecycle |
+| Total | 272 | All cases passed in the Release run with zero skips |
 
 The integration suite launches its own Windows Forms provider. It checks repeated controls in separate groups and compares optimized searches with the full evaluator. The [benchmark results](performance.md) add real application comparisons. The suite is a regression sample and does not certify the entire W3C conformance corpus.
+
+## Pattern property coverage
+
+The [unit tests](../tests/Uia.Xpath.UnitTests/PropertyAliasTests.cs) assign distinct values to all native properties.
+They check all 343 dotted aliases using both attribute syntaxes, strict mode and wildcard projection.
+The [50 live pattern cases](../tests/Uia.Xpath.IntegrationTests/PropertyAliasTests.cs) compare the native and
+alias forms, check all 35 pattern availability flags, compare coordinates against UIA and read live edit ranges.
+The fixture adds a check box, slider and progress bar for these tests only.
+
+The fixture does not implement every UIA interface. [Provider tests](../tests/Uia.Xpath.UnitTests/PatternReaderTests.cs)
+supply deterministic caret, composition, child range and extended style results, including duplicate BSTR names,
+unavailable points, collection limits and cancellation. See the [full mapping](property-aliases.md).
 
 ## Live coverage
 

@@ -80,9 +80,10 @@ namespace Uia.Xpath
 
             if (options.Mode is not (XPathModes.Strict or XPathModes.Compatibility)
                 || options.Timeout <= TimeSpan.Zero || options.MaximumNodes < 1
-                || options.MaximumDepth is < 1 or > 1024 || options.CacheCapacity < 0)
+                || options.MaximumDepth is < 1 or > 1024 || options.CacheCapacity < 0
+                || options.MaximumTextLength is < 1 or int.MaxValue || options.MaximumPatternItems < 1)
             {
-                var message = "Invalid XPath mode, timeout, traversal limit or cache capacity.";
+                var message = "Invalid XPath mode, timeout, traversal limit, pattern limit or cache capacity.";
                 throw new ArgumentOutOfRangeException(nameof(options), message);
             }
 

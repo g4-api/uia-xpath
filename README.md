@@ -86,6 +86,7 @@ UIA does not expose the creating client on a native element. For a window obtain
 | --- | --- |
 | Planning and resource limits | [Architecture](docs/architecture.md) |
 | Expressions and results | [XPath reference](docs/xpath-reference.md) |
+| Pattern properties such as `@Legacy.Name` | [Property aliases](docs/property-aliases.md) |
 | Tree views and aliases | [Compatibility](docs/compatibility.md) |
 | Integration and licenses | [Migration](docs/migration.md) |
 | Timings and correctness | [Performance](docs/performance.md) |

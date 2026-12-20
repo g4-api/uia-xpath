@@ -9,15 +9,6 @@ namespace Uia.Xpath.Properties
     {
         #region *** Fields       ***
 
-        // Longest names take precedence when two patterns share a prefix.
-        private static readonly string[] s_patterns =
-        [
-            "SelectionItem", "Selection2", "Selection", "GridItem", "Grid", "TableItem", "Table",
-            "Transform2", "Transform", "Annotation", "Dock", "Drag", "DropTarget", "ExpandCollapse",
-            "LegacyIAccessible", "MultipleView", "RangeValue", "Scroll", "SpreadsheetItem", "Styles",
-            "Toggle", "Value", "Window"
-        ];
-
         // UIA metadata is fixed for the lifetime of this interop assembly.
         internal static readonly Dictionary<string, int> Controls = GetIdentifiers(
             typeof(UIA_ControlTypeIds),
@@ -35,6 +26,14 @@ namespace Uia.Xpath.Properties
             typeof(UIA_PropertyIds),
             "PropertyId"
         );
+
+        // These members come from pattern interfaces and have no standalone UIA property ID.
+        internal static readonly HashSet<string> PatternMembers = new(StringComparer.Ordinal)
+        {
+            "TextDocumentRange", "TextSupportedTextSelection", "TextSelection", "TextVisibleRanges",
+            "TextChildTextContainer", "TextChildTextRange", "Text2CaretRange", "Text2IsCaretActive",
+            "TextEditActiveComposition", "TextEditConversionTarget", "StylesExtendedPropertiesAsArray"
+        };
 
         // Keep one canonical attribute per property so wildcard selection never duplicates aliases.
         internal static readonly Dictionary<string, string> Aliases = NewAliases();
@@ -60,37 +59,105 @@ namespace Uia.Xpath.Properties
             // Preserve canonical casing while accepting case-insensitive driver input.
             var aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var name in Properties.Keys)
-            {
-                // Pattern property identifiers occupy a separate range from core element properties.
-                aliases[name] = name;
+            // Match longer stems first so GridItem.Row cannot become Grid.ItemRow.
+            var patterns = GetIdentifiers(typeof(UIA_PatternIds), "Id").Keys
+                .Select(name => (Name: name, Stem: name.Replace("Pattern", "")))
+                .OrderByDescending(pattern => pattern.Stem.Length)
+                .ToArray();
 
-                if (Properties[name] < UIA_PropertyIds.UIA_ValueValuePropertyId || name == "AnnotationTypes"
-                    || name == "AnnotationObjects")
+            // Every native property and every explicitly projected member has one strict spelling.
+            foreach (var name in Properties.Keys.Concat(PatternMembers))
+            {
+                aliases.Add(name, name);
+
+                // Avoid interpreting core attributes such as AnnotationTypes as pattern members.
+                if (Properties.TryGetValue(name, out var id)
+                    && (id < UIA_PropertyIds.UIA_ValueValuePropertyId || name is "AnnotationTypes" or "AnnotationObjects"))
                 {
                     continue;
                 }
 
-                // Resolve the longest matching pattern before splitting off its member name.
-                var pattern = s_patterns.FirstOrDefault(
-                    prefix => name.StartsWith(prefix, StringComparison.Ordinal)
+                // Versioned COM names such as TransformPattern2 use Transform2 in property IDs.
+                var (pattern, stem) = patterns.FirstOrDefault(
+                    candidate => name.StartsWith(candidate.Stem, StringComparison.Ordinal)
                 );
 
-                if (pattern != null)
+                if (stem != null)
                 {
-                    var member = name[pattern.Length..];
-                    aliases[$"{pattern}.{member}"] = name;
-                    aliases[$"{pattern}Pattern.{member}"] = name;
+                    AddMember(aliases, pattern, stem, name[stem.Length..], name);
                 }
             }
 
-            // Geometry names mirror the driver source view and add two derived dimensions.
-            foreach (var name in new[] { "Left", "Top", "Right", "Bottom", "Width", "Height", "id" })
+            // Availability is a core property named after the actual COM interface, including its version.
+            foreach (var (pattern, stem) in patterns)
             {
-                aliases[name] = name;
+                var available = $"Is{pattern}Available";
+
+                if (Properties.ContainsKey(available))
+                {
+                    AddMember(aliases, pattern, stem, "IsAvailable", available);
+                }
             }
 
+            // A derived coordinate shares its canonical attribute with the short driver spelling.
+            foreach (var name in new[] { "Left", "Top", "Right", "Bottom", "Width", "Height" })
+            {
+                aliases.Add(name, name);
+                aliases.Add($"BoundingRectangle.{name}", name);
+            }
+
+            // The origin of a screen rectangle is its top-left corner. Clickable points are independent.
+            aliases.Add("BoundingRectangle.X", "Left");
+            aliases.Add("BoundingRectangle.Y", "Top");
+            aliases.Add("ClickablePointX", "ClickablePointX");
+            aliases.Add("ClickablePointY", "ClickablePointY");
+            aliases.Add("ClickablePoint.X", "ClickablePointX");
+            aliases.Add("ClickablePoint.Y", "ClickablePointY");
+            aliases.Add("id", "id");
+
             return aliases;
+        }
+
+        // Keep inherited members on the original property ID. A derived pattern has its own availability flag.
+        private static void AddMember(
+            Dictionary<string, string> aliases,
+            string pattern,
+            string stem,
+            string member,
+            string canonical
+        )
+        {
+            // Register both version placements and preserve the driver-friendly Legacy shorthand.
+            aliases.Add($"{stem}.{member}", canonical);
+            aliases.Add($"{pattern}.{member}", canonical);
+
+            if (pattern != $"{stem}Pattern")
+            {
+                aliases.Add($"{stem}Pattern.{member}", canonical);
+            }
+
+            if (stem == "LegacyIAccessible")
+            {
+                aliases.Add($"Legacy.{member}", canonical);
+                aliases.Add($"LegacyPattern.{member}", canonical);
+            }
+
+            // The capability of a base interface says nothing about its extensions.
+            if (member == "IsAvailable")
+            {
+                return;
+            }
+
+            // Derived interfaces reuse the base properties without introducing duplicate XML attributes.
+            if (stem is "Selection" or "Transform" or "Text")
+            {
+                AddMember(aliases, $"{stem}Pattern2", $"{stem}2", member, canonical);
+            }
+
+            if (stem == "Text")
+            {
+                AddMember(aliases, "TextEditPattern", "TextEdit", member, canonical);
+            }
         }
 
         #endregion

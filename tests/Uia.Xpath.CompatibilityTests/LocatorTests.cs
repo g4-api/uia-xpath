@@ -34,6 +34,18 @@ namespace Uia.Xpath.CompatibilityTests
         [DataRow("//button[@name='Save']", ".//Button[@Name='Save']")]
         [DataRow("//Edit[@Value.Value='x']", ".//Edit[@ValueValue='x']")]
         [DataRow("//Edit[@ValuePattern.Value='x']", ".//Edit[@ValueValue='x']")]
+        [DataRow("//Button[@lEgAcY.nAmE='Save']", ".//Button[@LegacyIAccessibleName='Save']")]
+        [DataRow("//Button/attribute::Legacy.Name", ".//Button/attribute::LegacyIAccessibleName")]
+        [DataRow("//Button[@Legacy.Unknown]", ".//Button[@Legacy.Unknown]")]
+        [DataRow("//Button[@Legacy.Name:x]", ".//Button[@Legacy.Name:x]")]
+        [DataRow("//Button[@x:Legacy.Name]", ".//Button[@x:Legacy.Name]")]
+        [DataRow("//Button[@Name='@Legacy.Name']", ".//Button[@Name='@Legacy.Name']")]
+        [DataRow("$Legacy.Name", "$Legacy.Name")]
+        [DataRow("attribute::node()", "attribute::node()")]
+        [DataRow(
+            "//Button[@PartialLegacy.Name='av']",
+            ".//Button[contains(@LegacyIAccessibleName, 'av')]"
+        )]
         [DataRow("//Edit[@Annotation.DateTime='x']", ".//Edit[@AnnotationDateTime='x']")]
         [DataRow("//Button[@PartialName='a/b=c']", ".//Button[contains(@Name, 'a/b=c')]")]
         [DataRow(

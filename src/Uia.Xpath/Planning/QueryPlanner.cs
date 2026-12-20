@@ -117,8 +117,17 @@ namespace Uia.Xpath.Planning
                 // Wildcard and reflective operations need attributes absent from explicit name tests.
                 var qualified = next?.StartsWith("Q{", StringComparison.Ordinal) == true;
 
-                if (token == "@" && (next == "*" || qualified)
-                    || token is "attribute" or "attribute-node" || next == "#" || token is "path" or "serialize" or "deep-equal")
+                // A named attribute step requests the same property with either XPath axis spelling.
+                var attributeAxis = token == "::" && previous == "attribute";
+                var attributeStep = token == "@" || attributeAxis;
+                var kindTest = attributeAxis && tokens.ElementAtOrDefault(index + 2) == "(";
+
+                // A wildcard or node test may inspect any attribute, including one absent from the locator.
+                var inspectAttributes = attributeStep && (next == "*" || qualified || kindTest)
+                    || token == "attribute" && next != "::";
+
+                if (inspectAttributes || next == "#"
+                    || token is "attribute-node" or "path" or "serialize" or "deep-equal")
                 {
                     all = true;
                 }
@@ -148,21 +157,23 @@ namespace Uia.Xpath.Planning
                     token = token == "/" && next == null ? "." : "." + token;
                 }
 
-                if (token == "@" && next != null)
+                if (attributeStep && !kindTest && next != null)
                 {
                     // Consume the name only when a known alias exists. Preserve wildcards and QNames.
-                    var partial = compatibility
+                    var partial = compatibility && token == "@"
                         && next.StartsWith("Partial", StringComparison.OrdinalIgnoreCase);
                     var name = partial ? next[7..] : next;
 
                     // Request the canonical value only once even when the locator mixes aliases.
-                    if (PropertyCatalog.Aliases.TryGetValue(name, out var canonical))
+                    if (tokens.ElementAtOrDefault(index + 2) != ":"
+                        && PropertyCatalog.Aliases.TryGetValue(name, out var canonical)
+                        && (compatibility || name == canonical))
                     {
                         attributes.Add(canonical);
 
-                        if (compatibility && tokens.ElementAtOrDefault(index + 2) != ":")
+                        if (compatibility)
                         {
-                            token = "@" + canonical;
+                            token += canonical;
                             index++;
 
                             // Consume the full equality atom so punctuation inside the literal stays data.
@@ -249,9 +260,25 @@ namespace Uia.Xpath.Planning
         [GeneratedRegex(@"\A[.\w/]+(?:\[(?:\d+|last\(\))\])?\z", RegexOptions.CultureInvariant)]
         private static partial Regex GetStructuralPattern();
 
+        // Direct property lookups and scalar predicates never need the element's implicit text.
+        [GeneratedRegex(
+            """\A(?:(?:[.\w/-]+/)?(?:@|attribute::)(?:[\w.-]+|\*)|[.\w/-]+\[\s*(?:@|attribute::)[\w.-]+\s*(?:[=!<>]{1,2}\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?)\s*)?\])\z""",
+            RegexOptions.CultureInvariant | RegexOptions.NonBacktracking
+        )]
+        private static partial Regex GetAttributePattern();
+
+        // Coordinate pairs and other sequences of attributes also require no implicit text child.
+        [GeneratedRegex(
+            @"\A\(\s*@[\w.-]+(?:\s*,\s*@[\w.-]+)*\s*\)\z",
+            RegexOptions.CultureInvariant | RegexOptions.NonBacktracking
+        )]
+        private static partial Regex GetAttributeSequencePattern();
+
         private static bool TestStructureOnly(string expression)
         {
-            return GetStructuralPattern().IsMatch(expression);
+            return GetStructuralPattern().IsMatch(expression)
+                || GetAttributePattern().IsMatch(expression)
+                || GetAttributeSequencePattern().IsMatch(expression);
         }
 
         private static List<string> GetTokens(string expression, out HashSet<int> spaces)

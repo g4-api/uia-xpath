@@ -35,9 +35,26 @@ Scoped execution accepts two downward steps with independent filters. It tracks 
 
 The planner optimizes a subset of XPath syntax. Saxon handles the broader language.
 
+## Pattern projection
+
+The property catalog resolves aliases before planning so each canonical attribute is requested once per control.
+The element reader batches native properties and checks password status before requesting protected content.
+Simple property paths and scalar predicates skip implicit element text. General expressions may need a text node
+for XPath string conversion. A wildcard requests the complete projection, including available text ranges.
+
+The pattern reader shares UIA interfaces for one control during the current projection. The two clickable coordinates
+come from a single provider call. A single caret lookup supplies both its range and activity flag.
+Text selections, visible ranges and extended style entries become ordered JSON arrays for `parse-json()`.
+The style reader copies the native strings and releases their COM storage even when conversion fails.
+
 ## Resource boundaries
 
 The default traversal budget is 50,000 managed nodes, 256 levels and 30 seconds. Cancellation and deadline checks run between operations. Blocking COM calls, native searches and a running Saxon evaluation cannot be interrupted by these checks. The limits do not cap XPath-generated sequences.
+
+By default, `MaximumTextLength` allows 1,048,576 UTF-16 code units per text range, combined range list or
+extended style array. `MaximumPatternItems` allows 4,096 entries per pattern collection. Oversize results raise
+`InvalidOperationException` before evaluation. No partial collection or truncated range is used to match a control.
+These budgets apply to each projected property, so narrow the root before inspecting large documents.
 
 The evaluator rejects external resource requests and blocks functions that read documents, collections, JSON, text or environment variables. Dynamic function lookup, XML parsing and transformation entry points are restricted. Use process isolation and operating system resource limits before accepting untrusted remote expressions.
 

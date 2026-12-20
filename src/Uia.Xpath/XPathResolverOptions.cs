@@ -43,6 +43,16 @@ namespace Uia.Xpath
         public int MaximumDepth { get; init; } = 256;
 
         /// <summary>
+        /// Limits UTF-16 characters per text range or combined range collection. Oversize results fail the query.
+        /// </summary>
+        public int MaximumTextLength { get; init; } = 1_048_576;
+
+        /// <summary>
+        /// Bounds the number of entries in a pattern collection before conversion to JSON.
+        /// </summary>
+        public int MaximumPatternItems { get; init; } = 4096;
+
+        /// <summary>
         /// Limits compiled plans per resolver. Zero disables reuse. Live results are never cached.
         /// </summary>
         public int CacheCapacity { get; init; } = 128;

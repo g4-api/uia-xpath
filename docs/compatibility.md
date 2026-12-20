@@ -36,7 +36,7 @@ See the [live test matrix](live-cases.md) for the exact fixture and expected res
 
 ## Names and values
 
-Compatibility recognizes case-insensitive UIA control names, property names after `@`, quoted partial matches and the ObjectModel prefix. Property values retain case. The aliases `@Value.Value` and `@ValuePattern.Value` resolve to the canonical `@ValueValue`. Strict queries use canonical names. The catalog is generated from the bundled interop constants. Custom provider extensions outside that catalog require additional mappings.
+Compatibility recognizes case-insensitive UIA control names, named attribute steps, quoted partial matches and the ObjectModel prefix. Property values retain case. For example, `@Legacy.Name` selects `@LegacyIAccessibleName` and `attribute::Value.Value` selects `@ValueValue`. Strict queries use canonical names. See the [complete property alias table](property-aliases.md) for every supported spelling.
 
 The projection exposes runtime identifiers as JSON arrays, element references as runtime identifiers and geometry as Left, Top, Right, Bottom, Width and Height. Use `@*` to request all supported attributes. This can be expensive.
 

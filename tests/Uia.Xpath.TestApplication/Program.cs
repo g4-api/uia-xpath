@@ -48,6 +48,15 @@ namespace Uia.Xpath.TestApplication
             var secret = new TextBox { UseSystemPasswordChar = true, Text = "hidden-sentinel", Top = 245 };
             window.Controls.Add(secret);
 
+            // Pattern tests opt into additional providers without changing the standard fixture tree.
+            if (args.ElementAtOrDefault(2) == "--patterns")
+            {
+                var toggle = new CheckBox { Top = 275, Checked = true, Text = "Enabled" };
+                var slider = new TrackBar { Top = 275, Left = 120, Maximum = 100, Value = 75 };
+                var progress = new ProgressBar { Top = 275, Left = 250, Value = 65 };
+                window.Controls.AddRange(toggle, slider, progress);
+            }
+
             // Start the message loop only after all fixture controls have been registered.
             Application.Run(window);
         }
@@ -81,13 +90,29 @@ namespace Uia.Xpath.TestApplication
         /// </summary>
         /// <param name="groups">Number of repeated rows.</param>
         /// <param name="title">The accessible window name used by desktop locators.</param>
-        public Fixture(int groups, string title)
+        public Fixture(int groups, string title) : this(groups, title, includePatterns: false)
+        {
+        }
+
+        /// <summary>
+        /// Starts a provider with optional toggle and range controls for pattern property tests.
+        /// </summary>
+        /// <param name="groups">Number of repeated rows.</param>
+        /// <param name="title">Unique window title used to identify this provider.</param>
+        /// <param name="includePatterns">Include a check box, slider and progress bar with known values.</param>
+        public Fixture(int groups, string title, bool includePatterns)
         {
             // Run the copied application using its own runtime configuration.
             var path = Path.ChangeExtension(typeof(Fixture).Assembly.Location, ".exe");
             var start = new ProcessStartInfo(path);
             start.ArgumentList.Add(groups.ToString(CultureInfo.InvariantCulture));
             start.ArgumentList.Add(title);
+
+            // Keep the default launch arguments stable for existing tests and benchmarks.
+            if (includePatterns)
+            {
+                start.ArgumentList.Add("--patterns");
+            }
 
             // Own only this process so simultaneous fixtures can close independently.
             _process = Process.Start(start)!;
