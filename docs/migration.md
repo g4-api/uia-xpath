@@ -35,6 +35,14 @@ All original overloads remain available. In particular, `resolver.FindElement(na
 
 Keep UIA work on a client thread separate from the target UI thread. Reuse the client for compiled plans.
 
+## Upgrade from an earlier version
+
+No public signature was removed or changed. Check these behavior changes:
+
+- An invalid XPath raises `InvalidSelectorException` on every API. Code that catches `SaxonApiException` needs an update.
+- Every side of a union can start with `/Desktop`. Earlier versions searched below the desktop for a control named `Desktop` on the later sides and found nothing.
+- Plans for desktop paths, grouped positions and parent steps changed from Full to Hybrid. Update code that compares the text from `GetExecutionPlan`.
+
 ## Adopt the resolver
 
 1. Run `dotnet add package Uia.Xpath` in your Windows project. For source builds, reference the [library project](../src/Uia.Xpath/Uia.Xpath.csproj) and the bundled UIAutomationClient interop assembly.

@@ -22,13 +22,26 @@ The comparison measures current-thread managed allocations and excludes identity
 
 ## Current benchmark
 
-The saved table predates the native extensions. The current harness compares `window.FindAllByXpath(expression)` with `window.FindElements(expression)` on the same window. The engine column identifies the API and plan, for example `Extension-Native` and `Wrapper-Native`. Each API gets a separate resolver. Window discovery and attachment happen before timing.
+The saved table predates the native extensions and the desktop path plans, so its `//Button[1]` rows still show a full evaluation. The current harness compares `window.FindAllByXpath(expression)` with `window.FindElements(expression)` on the same window. The engine column identifies the API and plan, for example `Extension-Native` and `Wrapper-Native`. Each API gets a separate resolver. Window discovery and attachment happen before timing.
 
 The extension measurements include associating returned native references with their resolver. Wrapper measurements include extracting each native element. Both paths compare every ordered runtime ID with a full evaluation outside the timed interval. Compare matching target, expression and strategy rows. A single run cannot establish a general speed advantage.
 
 ## Desktop paths
 
 The benchmark also times single lookups that start with `/Desktop`, on windows with 3 and 60 groups. A locator passes when its warm median is at most twice the server's. When the server cannot run it, the limit is one second. Each verdict goes to the error stream.
+
+The table shows warm medians in milliseconds from one run on 2026-12-24. The desktop had about 24 open windows. `W` stands for `/Desktop/Window[@Name='...']`.
+
+| Query | Driver, 3 groups | Resolver, 3 groups | Driver, 60 groups | Resolver, 60 groups |
+| --- | ---: | ---: | ---: | ---: |
+| `W/Group[2]/Button[1]` | 40.6 | 34.5 | 121.8 | 131.2 |
+| `W//Button[@Name='Save']` | 23.2 | 24.6 | 31.1 | 25.5 |
+| `W//Button[@Name='Save'][1]` | 60.8 | 25.0 | 964.0 | 31.4 |
+| `W//Button[@Name='Save']/..` | 24.0 | 41.0 | 29.5 | 154.4 |
+| `W//Button[@Name='Other 1']/../Edit` | 45.3 | 72.4 | 55.6 | 186.5 |
+| `W/Group[Button[@Name='Other 1']]/Edit` | Unsupported | 77.5 | Unsupported | 1275.6 |
+
+Every row returned the element that the full evaluator selects. The last query reads the complete window because its predicate tests other controls.
 
 A parent step such as `//Button[@Name='Save']/..` can miss that limit in a large window. XPath returns the first parent in document order, so the resolver checks whether an ancestor also has a matching child. The server skips that check. Finding all matches also asks for every top-level window, which adds about 0.1 seconds. The server follows only the first matching window.
 
