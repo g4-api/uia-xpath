@@ -13,11 +13,11 @@ In this module, you will:
 
 ## Step 1: Build the Release configuration
 
-Open **PowerShell** in the folder containing `Uia.Xpath.sln`. Check the SDK version before building.
+Open **PowerShell** in the folder containing `Uia.Xpath.slnx`. Check the SDK version before building.
 
 ```powershell
 dotnet --version
-dotnet build Uia.Xpath.sln -c Release | Select-Object -Last 6
+dotnet build Uia.Xpath.slnx -c Release | Select-Object -Last 6
 ```
 
 The build restores packages, compiles the library and creates the programs used in this path. Look for **Build succeeded** and zero errors. If the summary reports errors, rerun the build without the pipe to see the full messages.

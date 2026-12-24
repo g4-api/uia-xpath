@@ -2,123 +2,129 @@ using Saxon.Api;
 
 using System.Xml;
 
-namespace Uia.Xpath.Evaluation
+namespace Uia.Xpath.Evaluation;
+
+/// <summary>
+/// Separates XPath compilation from UI Automation traversal and live element ownership.
+/// </summary>
+internal interface IXPathEvaluator
 {
+    #region *** Methods      ***
+
     /// <summary>
-    /// Separates XPath compilation from UI Automation traversal and live element ownership.
+    /// Binds static names once and accepts a different document and variable values on every call.
     /// </summary>
-    internal interface IXPathEvaluator
+    /// <param name="expression">The normalized XPath 3.1 expression.</param>
+    /// <param name="query">The source of namespace bindings and variable names. Values are read later.</param>
+    /// <returns>A function that evaluates a context node with the variable values of one call.</returns>
+    Func<XmlNode, IReadOnlyDictionary<string, object>, object[]> NewExpression(
+        string expression,
+        XPathQuery query
+    );
+
+    #endregion
+}
+
+/// <summary>
+/// Evaluates XPath 3.1 over an in-memory XML document with external resource loading disabled.
+/// </summary>
+internal sealed class SaxonEvaluator : IXPathEvaluator
+{
+    #region *** Fields       ***
+
+    // Compilers and selectors remain local to each operation on this processor.
+    private readonly Processor _processor = new();
+
+    #endregion
+
+    #region *** Constructors ***
+
+    internal SaxonEvaluator()
     {
-        /// <summary>
-        /// Binds static names once and accepts a different document and variable values on every call.
-        /// </summary>
-        Func<XmlNode, IReadOnlyDictionary<string, object>, object[]> NewExpression(
-            string expression,
-            XPathQuery query
+        // Throw instead of returning null because Saxon otherwise attempts direct resolution.
+        _processor.SetResourceResolver(
+            _ => throw new UnauthorizedAccessException("External XPath resources are disabled."),
+            false
         );
     }
 
-    /// <summary>
-    /// Evaluates XPath 3.1 over an in-memory XML document with external resource loading disabled.
-    /// </summary>
-    internal sealed class SaxonEvaluator : IXPathEvaluator
+    #endregion
+
+    #region *** Methods      ***
+
+    /// <inheritdoc />
+    public Func<XmlNode, IReadOnlyDictionary<string, object>, object[]> NewExpression(
+        string expression,
+        XPathQuery query
+    )
     {
-        #region *** Fields       ***
+        // Fix the grammar even when the underlying processor supports later extensions.
+        var compiler = _processor.NewXPathCompiler();
+        compiler.XPathLanguageVersion = "3.1";
 
-        // Compilers and selectors remain local to each operation on this processor.
-        private readonly Processor _processor = new();
-
-        #endregion
-
-        #region *** Constructors ***
-
-        internal SaxonEvaluator()
+        // Resolve namespace prefixes while compiling the static context.
+        foreach (var binding in query.Namespaces)
         {
-            // Throw instead of returning null because Saxon otherwise attempts direct resolution.
-            _processor.SetResourceResolver(
-                _ => throw new UnauthorizedAccessException("External XPath resources are disabled."),
-                false
-            );
+            compiler.DeclareNamespace(binding.Key, binding.Value);
         }
 
-        #endregion
-
-        #region *** Methods      ***
-
-        /// <summary>
-        /// Compiles the static context once and creates a fresh selector for each dynamic context.
-        /// </summary>
-        public Func<XmlNode, IReadOnlyDictionary<string, object>, object[]> NewExpression(
-            string expression,
-            XPathQuery query
-        )
+        // Variable values live only for the duration of the invocation.
+        foreach (var name in query.Variables.Keys)
         {
-            // Fix the grammar even when the underlying processor supports later extensions.
-            var compiler = _processor.NewXPathCompiler();
-            compiler.XPathLanguageVersion = "3.1";
+            compiler.DeclareVariable(new QName(name));
+        }
 
-            // Resolve namespace prefixes while compiling the static context.
-            foreach (var binding in query.Namespaces)
+        // Wrapping preserves XmlElement identity without synthetic attributes in the XPath data.
+        var executable = compiler.Compile(expression);
+
+        // Return a factory so one compiled expression can serve simultaneous queries.
+        return (context, variables) =>
+        {
+            // Each selector owns its context item, so simultaneous queries cannot overwrite it.
+            var builder = _processor.NewDocumentBuilder();
+            var document = builder.Wrap(context.OwnerDocument!);
+            var selector = executable.Load();
+            selector.ContextItem = builder.Wrap(document, context);
+
+            // Bind the current values only after loading a fresh selector for this invocation.
+            foreach (var binding in variables)
             {
-                compiler.DeclareNamespace(binding.Key, binding.Value);
+                selector.SetVariable(new QName(binding.Key), XdmValue.MakeValue(binding.Value));
             }
 
-            // Variable values live only for the duration of the invocation.
-            foreach (var name in query.Variables.Keys)
-            {
-                compiler.DeclareVariable(new QName(name));
-            }
-
-            // Wrapping preserves XmlElement identity without synthetic attributes in the XPath data.
-            var executable = compiler.Compile(expression);
-
-            return (context, variables) =>
-            {
-                // Each selector owns its context item, so simultaneous queries cannot overwrite it.
-                var builder = _processor.NewDocumentBuilder();
-                var document = builder.Wrap(context.OwnerDocument!);
-                var selector = executable.Load();
-                selector.ContextItem = builder.Wrap(document, context);
-
-                // Bind the current values only after loading a fresh selector for this invocation.
-                foreach (var binding in variables)
-                {
-                    selector.SetVariable(new QName(binding.Key), XdmValue.MakeValue(binding.Value));
-                }
-
-                return ConvertSequence(selector.Evaluate());
-            };
-        }
-
-        private static object[] ConvertSequence(XdmValue value)
-        {
-            // Preserve sequence boundaries inside maps and arrays, including empty members.
-            return [.. value.GetList().Select(ConvertItem)];
-        }
-
-        private static object[][] ConvertArray(XdmArray array)
-        {
-            // Keep array members as distinct sequences, including zero-length sequences.
-            return [.. array.AsList().Select(ConvertSequence)];
-        }
-
-        private static object ConvertItem(XdmItem item)
-        {
-            // Retain element references until the resolver restores the original COM objects.
-            return item switch
-            {
-                XdmNode node when node.GetUnderlyingXmlNode() is XmlElement element => element,
-                XdmNode node => node.StringValue,
-                XdmAtomicValue atomic => atomic.Value,
-                XdmArray array => ConvertArray(array),
-                XdmMap map => map.AsDictionary().ToDictionary(
-                    pair => pair.Key.Value,
-                    pair => ConvertSequence(pair.Value)
-                ),
-                _ => item.ToString()!
-            };
-        }
-
-        #endregion
+            // Convert eagerly so no Saxon type leaves this class.
+            return ConvertSequence(selector.Evaluate());
+        };
     }
+
+    private static object[][] ConvertArray(XdmArray array)
+    {
+        // Keep array members as distinct sequences, including zero-length sequences.
+        return [.. array.AsList().Select(ConvertSequence)];
+    }
+
+    private static object ConvertItem(XdmItem item)
+    {
+        // Retain element references until the resolver restores the original COM objects.
+        return item switch
+        {
+            XdmNode node when node.GetUnderlyingXmlNode() is XmlElement element => element,
+            XdmNode node => node.StringValue,
+            XdmAtomicValue atomic => atomic.Value,
+            XdmArray array => ConvertArray(array),
+            XdmMap map => map.AsDictionary().ToDictionary(
+                pair => pair.Key.Value,
+                pair => ConvertSequence(pair.Value)
+            ),
+            _ => item.ToString()!
+        };
+    }
+
+    private static object[] ConvertSequence(XdmValue value)
+    {
+        // Preserve sequence boundaries inside maps and arrays, including empty members.
+        return [.. value.GetList().Select(ConvertItem)];
+    }
+
+    #endregion
 }

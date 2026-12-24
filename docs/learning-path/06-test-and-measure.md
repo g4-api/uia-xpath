@@ -43,7 +43,7 @@ $tests = 'tests/Uia.Xpath.IntegrationTests'
 dotnet test $tests -c Release --no-build --filter 'FullyQualifiedName~CompareStrategiesTest'
 ```
 
-For the complete suite, run `dotnet test Uia.Xpath.sln -c Release --no-build`. The [validation report](../validation.md) records the test counts for this version. To extend coverage, pick a new expression and a known outcome using the fixture in [the live case library](../live-cases.md).
+For the complete suite, run `dotnet test Uia.Xpath.slnx -c Release --no-build`. The [validation report](../validation.md) records the test counts for this version. To extend coverage, pick a new expression and a known outcome using the fixture in [the live case library](../live-cases.md).
 
 > **📝 Note:** Keep the desktop unlocked. The live cases create and close their own fixture processes. A window appearing briefly during a test is expected.
 
