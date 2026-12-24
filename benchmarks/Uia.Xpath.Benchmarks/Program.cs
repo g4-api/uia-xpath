@@ -60,6 +60,10 @@ internal static class Program
             MeasureTree(automation, target: $"Fixture-{size}", root);
         }
 
+        // Compare paths that start at the desktop with the server, on a small and a large window.
+        MeasureDesktop(automation, size: 3);
+        MeasureDesktop(automation, size: 60);
+
         // Optional applications remain open after their process handles are released.
         MeasureApplication(automation, processName: "notepad");
         MeasureApplication(automation, processName: "CalculatorApp");
@@ -115,7 +119,114 @@ internal static class Program
         }
     }
 
+    // A desktop path passes within twice the server's time, or within a second when it cannot run there.
+    private static void MeasureDesktop(CUIAutomation8 automation, int size)
+    {
+        // A unique title keeps other open windows out of every result.
+        var title = Guid.NewGuid().ToString("N");
+        using var fixture = new Fixture(size, title);
+        var window = automation.ElementFromHandle(fixture.Handle);
+
+        // Judge the optimized resolver by the full evaluator on the same window.
+        var options = new XPathResolverOptions { EnableOptimization = false };
+        var reference = new XPathResolver(automation, options).Attach(window);
+        var resolver = new XPathResolver(
+            automation,
+            options: new XPathResolverOptions { EnableDiagnostics = true }
+        );
+        var path = $"/Desktop/Window[@Name='{title}']";
+
+        // Cover the steps that once needed the whole desktop next to an ordinary path.
+        string[] suffixes =
+        [
+            "/Group[2]/Button[1]",
+            "//Button[@Name='Save']",
+            "//Button[@Name='Save'][1]",
+            "//Button[@Name='Save']/..",
+            "//Button[@Name='Other 1']/../Edit",
+            "/Group[Button[@Name='Other 1']]/Edit"
+        ];
+
+        // Measure a single lookup because that is what most recorded steps run.
+        foreach (var suffix in suffixes)
+        {
+            // The full evaluator reads only this window, so the reference stays cheap.
+            var first = reference.FindElement($".{suffix}").NativeElement;
+            var query = new QueryCase
+            {
+                Api = "First",
+                Diagnostics = () => resolver.LastDiagnostics,
+                Expected = GetIds([first]),
+                Expression = $"/Desktop/Window{suffix}",
+                Find = () => [resolver.FindElement(path + suffix).NativeElement],
+                Target = $"Desktop-{size}"
+            };
+            var median = MeasureQuery(query);
+
+            // Without the server, only the fixed limit applies.
 #if DRIVER
+            var limit = GetDriverLimit(window, query, path + suffix);
+#else
+            const double limit = 1000;
+#endif
+
+            // Report on the error stream so the CSV stays machine-readable.
+            var verdict = median <= limit
+                ? "PASS"
+                : "SLOW";
+            Console.Error.WriteLine($"{verdict} {query.Target} {query.Expression} {median:F0}/{limit:F0} ms");
+        }
+    }
+
+#if DRIVER
+    // Returns twice the server's median, or one second when the server finds a different element.
+    private static double GetDriverLimit(
+        IUIAutomationElement root,
+        QueryCase query,
+        string expression
+    )
+    {
+        // Give the server its own session so its element cache starts empty.
+        const double DefaultLimit = 1000;
+        var session = new UiaSessionResponseModel { ApplicationRoot = root };
+        var sessions = new Dictionary<string, UiaSessionResponseModel> { ["fixture"] = session };
+        var driver = new ElementsRepository(sessions);
+        var locator = new LocationStrategyModel
+        {
+            Using = "xpath",
+            Value = expression
+        };
+
+        // An unsupported locator gives a different result, so its time is no useful limit.
+        if (!query.Expected.SequenceEqual(GetIds(FindDriverElement())))
+        {
+            return DefaultLimit;
+        }
+
+        var median = MeasureQuery(new QueryCase
+        {
+            Api = "Driver-First",
+            Diagnostics = () => null,
+            Expected = query.Expected,
+            Expression = query.Expression,
+            Find = FindDriverElement,
+            Target = query.Target
+        });
+
+        return 2 * median;
+
+        // Returns the element of a successful lookup, or nothing for a status error.
+        // Runs inside each timed sample, so its own cost has to stay small.
+        IUIAutomationElement[] FindDriverElement()
+        {
+            var (_, element) = driver.FindElement("fixture", locator);
+
+            return element?.UIAutomationElement == null
+                ? []
+                : [element.UIAutomationElement];
+        }
+    }
+
     // Keep the optional server dependencies out of the standalone measurement path.
     private static void MeasureDriver(IUIAutomationElement root, QueryCase query)
     {
@@ -156,7 +267,7 @@ internal static class Program
 #endif
 
     // Time only the query delegate. Identity checks and reporting run outside each sample.
-    private static void MeasureQuery(QueryCase query)
+    private static double MeasureQuery(QueryCase query)
     {
         // Exclude ID serialization and comparison from provider latency and allocation counts.
         var timer = Stopwatch.StartNew();
@@ -196,6 +307,9 @@ internal static class Program
             $"{report?.VisitedNodes},{report?.PropertyReads},{isCorrect}";
 
         Console.WriteLine(row);
+
+        // Let the caller compare engines without parsing the row.
+        return median;
     }
 
     // The reference pass establishes expected identities before any timed query starts.

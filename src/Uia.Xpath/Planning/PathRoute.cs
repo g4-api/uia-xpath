@@ -3,15 +3,25 @@ using System.Text.RegularExpressions;
 namespace Uia.Xpath.Planning;
 
 /// <summary>
-/// Describes a downward path that can open one level at a time instead of reading the whole tree.
+/// Describes a path that can follow live elements instead of reading the whole tree.
 /// </summary>
 /// <param name="Steps">Leading child steps, each relative to an element matched by the previous one.</param>
-/// <param name="Tail">The rest of the path from its first descendant step, or empty text.</param>
+/// <param name="Tail">The part that starts below the last leading step, or empty text.</param>
+/// <param name="Candidate">The parsed tail when UIA can search for it, otherwise an empty match.</param>
+/// <param name="TailPosition">A number or last() that counts tail matches below one parent, or empty text.</param>
+/// <param name="Rise">The number of parent steps after the tail.</param>
+/// <param name="After">Child steps that continue from those parents.</param>
 /// <param name="Position">A number or last() applied to a parenthesized path, or empty text.</param>
+/// <param name="Branch">What the tail can select when the evaluator runs it on whole branches.</param>
 internal sealed partial record PathRoute(
     PathRoute.RouteStep[] Steps,
     string Tail,
-    string Position
+    Match Candidate,
+    string TailPosition,
+    int Rise,
+    PathRoute.RouteStep[] After,
+    string Position,
+    BranchPath? Branch
 )
 {
     #region *** Constants    ***
@@ -24,56 +34,47 @@ internal sealed partial record PathRoute(
     private const string StepPattern =
         @"(?:[A-Za-z]+|\*)(?:\[\s*(?:\d+|last\(\)|" + TestPattern + @"(?:\s+(?:and|or)\s+" + TestPattern + @")*)\s*\])*";
 
-    // Every step moves down, which keeps the matched branches separate and in document order.
+    // Leading steps and the tail move down. Parent steps can follow, with more child steps after them.
     private const string RoutePattern =
-        @"(?:\./)?(?<steps>" + StepPattern + "(?:/" + StepPattern + ")*)"
-        + "(?<tail>//" + StepPattern + "(?://?" + StepPattern + ")*)?";
+        @"\A(?:(?:\./)?(?<steps>" + StepPattern + "(?:/" + StepPattern + @")*)|(?<self>\.))"
+        + "(?:(?<tail>//" + StepPattern + "(?://?" + StepPattern + ")*))?"
+        + @"(?:(?<rise>(?:/\.\.)+)(?:/(?<after>" + StepPattern + "(?:/" + StepPattern + @")*))?)?\z";
 
     #endregion
 
     #region *** Methods      ***
 
-    // Returns null for any syntax outside the proven subset, so the planner keeps the full evaluator.
-    internal static PathRoute? NewRoute(string expression, bool isNative)
+    // Returns null when the path could observe an element that a route never reads.
+    internal static PathRoute? NewRoute(string expression, bool isNative, bool isDesktop)
     {
-        // Prefer the plain path. Only a grouped path can carry a position over all its matches.
-        var plain = GetPlainPattern().Match(expression);
-        var match = plain.Success
-            ? plain
-            : GetGroupedPattern().Match(expression);
+        // A position after a group counts all matches, so keep it apart from the path itself.
+        var group = GetGroupPattern().Match(expression);
+        var path = group.Success
+            ? group.Groups["path"].Value
+            : expression;
+        var position = group.Groups["position"].Value;
 
-        // Axes, variables, unions and nested paths can observe nodes that a route never reads.
-        if (!match.Success)
-        {
-            return null;
-        }
-
-        // Anchor each step to its parent so one compiled expression serves every matched parent.
-        var steps = GetStepPattern()
-            .Matches(match.Groups["steps"].Value)
-            .Select(step => NewStep("./" + step.Value, isNative));
-        var tail = match.Groups["tail"];
-
-        // The tail stays whole because positions below a descendant step need complete sibling lists.
-        return new PathRoute(
-            Steps: [.. steps],
-            Tail: tail.Success
-                ? "." + tail.Value
-                : "",
-            Position: match.Groups["position"].Value
-        );
+        // Prefer live searches. Reading matching branches covers more syntax but costs more.
+        return NewLiveRoute(path, position, isNative)
+            ?? NewBranchRoute(path, position, isNative, isDesktop);
     }
 
-    // A linear engine keeps hostile locators from causing excessive backtracking.
-    [GeneratedRegex(
-        @"\A\(\s*" + RoutePattern + @"\s*\)\[\s*(?<position>\d+|last\(\))\s*\]\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking
-    )]
-    private static partial Regex GetGroupedPattern();
+    // Tells whether one step tests only the element's own attributes and its position.
+    internal static bool TestPlainStep(string step)
+    {
+        return GetPlainPattern().IsMatch(step);
+    }
 
-    // Match the entire expression so an unsupported suffix can never be dropped.
+    // The path must be the whole group, or the position would apply to its last step only.
     [GeneratedRegex(
-        @"\A" + RoutePattern + @"\z",
+        @"\A\(\s*(?<path>.*?)\s*\)\[\s*(?<position>\d+|last\(\))\s*\]\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.Singleline
+    )]
+    private static partial Regex GetGroupPattern();
+
+    // Match one complete step so an unsupported suffix can never be dropped.
+    [GeneratedRegex(
+        @"\A" + StepPattern + @"\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking
     )]
     private static partial Regex GetPlainPattern();
@@ -85,9 +86,125 @@ internal sealed partial record PathRoute(
     )]
     private static partial Regex GetPositionPattern();
 
+    // A linear engine keeps hostile locators from causing excessive backtracking.
+    [GeneratedRegex(RoutePattern, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex GetRoutePattern();
+
     // Split only text that already matched a route, so quoted slashes stay inside their step.
     [GeneratedRegex(StepPattern, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex GetStepPattern();
+
+    private static PathRoute? NewBranchRoute(
+        string path,
+        string position,
+        bool isNative,
+        bool isDesktop
+    )
+    {
+        // An explicit context step names the same start as a path without it.
+        var relative = path.StartsWith("./", StringComparison.Ordinal)
+            ? path[1..]
+            : "/" + path;
+        var steps = BranchPath.GetSteps(relative);
+
+        // Open as many levels as possible one at a time because each one narrows the search.
+        var count = steps
+            .TakeWhile(step => step.Separator == "/" && TestPlainStep(step.Text))
+            .Count();
+        BranchPath? branch = null;
+
+        // A sibling step needs one more level read. Give up a leading step until the rest is proven.
+        // Without any leading step the branch would be the whole tree.
+        while (count > 0 && count < steps.Count)
+        {
+            branch = BranchPath.NewPath([.. steps.Skip(count)], height: count);
+
+            // Only a desktop path has every ancestor of its branches in the projection.
+            if (branch != null && (isDesktop || !branch.IsRising))
+            {
+                break;
+            }
+
+            branch = null;
+            count--;
+        }
+
+        // The path can observe elements that no branch contains.
+        if (branch == null)
+        {
+            return null;
+        }
+
+        // The evaluator runs the remaining text once below every opened element.
+        return new PathRoute(
+            Steps: [.. steps.Take(count).Select(step => NewStep("./" + step.Text, isNative))],
+            Tail: "." + string.Concat(steps.Skip(count).Select(step => step.Separator + step.Text)),
+            Candidate: Match.Empty,
+            TailPosition: "",
+            Rise: 0,
+            After: [],
+            Position: position,
+            Branch: branch
+        );
+    }
+
+    private static PathRoute? NewLiveRoute(string path, string position, bool isNative)
+    {
+        // Other axes, variables, unions and nested paths need the evaluator.
+        var match = GetRoutePattern().Match(path);
+
+        // A context step alone names no level. Without that step, a leading slash means the document.
+        if (!match.Success || (match.Groups["self"].Success && !match.Groups["tail"].Success))
+        {
+            return null;
+        }
+
+        // Separate the position first. The rest of the tail decides which siblings are counted.
+        var steps = NewSteps(match.Groups["steps"].Value, isNative);
+        var after = NewSteps(match.Groups["after"].Value, isNative);
+        var rise = match.Groups["rise"].Value.Count(character => character == '/');
+        var tail = match.Groups["tail"].Success
+            ? "." + match.Groups["tail"].Value
+            : "";
+        var parts = GetPositionPattern().Match(tail);
+        var candidate = isNative && tail.Length > 0
+            ? QueryPlanner.GetCandidate(parts.Groups["base"].Value)
+            : Match.Empty;
+
+        // Without a native search, a tail needs its branch read, and a parent step needs that proof too.
+        var isBranchNeeded = tail.Length > 0 && !candidate.Success;
+
+        // Leave these paths to the branch route or the full evaluator.
+        if (isBranchNeeded && (steps.Length == 0 || rise > 0))
+        {
+            return null;
+        }
+
+        // Never climb above the element that receives the search.
+        var depth = tail.Length == 0
+            ? steps.Length
+            : steps.Length + 1;
+
+        // The full evaluator knows what lies above the receiver.
+        if (rise > depth)
+        {
+            return null;
+        }
+
+        // A native tail keeps its position apart because UIA conditions cannot count siblings.
+        return new PathRoute(
+            Steps: steps,
+            Tail: tail,
+            Candidate: candidate,
+            TailPosition: candidate.Success
+                ? parts.Groups["position"].Value
+                : "",
+            Rise: rise,
+            After: after,
+            Position: position,
+            Branch: null
+        );
+    }
 
     private static RouteStep NewStep(string expression, bool isNative)
     {
@@ -105,6 +222,17 @@ internal sealed partial record PathRoute(
                 : candidate,
             Position: parts.Groups["position"].Value
         );
+    }
+
+    private static RouteStep[] NewSteps(string path, bool isNative)
+    {
+        // Anchor each step to its parent so one compiled expression serves every matched parent.
+        return
+        [
+            .. GetStepPattern()
+                .Matches(path)
+                .Select(step => NewStep("./" + step.Value, isNative))
+        ];
     }
 
     #endregion

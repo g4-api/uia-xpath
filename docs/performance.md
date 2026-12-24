@@ -26,6 +26,12 @@ The saved table predates the native extensions. The current harness compares `wi
 
 The extension measurements include associating returned native references with their resolver. Wrapper measurements include extracting each native element. Both paths compare every ordered runtime ID with a full evaluation outside the timed interval. Compare matching target, expression and strategy rows. A single run cannot establish a general speed advantage.
 
+## Desktop paths
+
+The benchmark also times single lookups that start with `/Desktop`, on windows with 3 and 60 groups. A locator passes when its warm median is at most twice the server's. When the server cannot run it, the limit is one second. Each verdict goes to the error stream.
+
+A parent step such as `//Button[@Name='Save']/..` can miss that limit in a large window. XPath returns the first parent in document order, so the resolver checks whether an ancestor also has a matching child. The server skips that check. Finding all matches also asks for every top-level window, which adds about 0.1 seconds. The server follows only the first matching window.
+
 ## Reproduce
 
 1. Open Notepad and Calculator if those read-only targets are desired.

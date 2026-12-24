@@ -127,7 +127,7 @@ public sealed class SearchContextTests
     #region *** Data Set ***
     [DataRow("//Button", "Native", 2)]
     [DataRow("//Button[contains(@Name,'ave')]", "Hybrid", 1)]
-    [DataRow("(//Button)[last()]", "Full", 1)]
+    [DataRow("(//Button)[last()]", "Hybrid", 1)]
     [DataRow("ancestor::Window", "Full", 1)]
     [DataRow("../Group/Button", "Full", 4)]
     [DataRow("//Button[//Button[@Name='Other 1']]", "Full", 2)]
@@ -185,6 +185,24 @@ public sealed class SearchContextTests
     [DataRow("({0}/Group/Button)[3]", 1)]
     [DataRow("({0}//Button)[9]", 0)]
     [DataRow("{0}/Pane/Button", 0)]
+    [DataRow("{0}//Button[@Name='Save']/..", 2)]
+    [DataRow("{0}//Edit/..", 3)]
+    [DataRow("{0}//Edit/ancestor::Group[1]", 2)]
+    [DataRow("{0}//Button[text()='Other 1']/ancestor::*[1]", 1)]
+    [DataRow("{0}//Button/../..", 1)]
+    [DataRow("{0}//Button[@Name='Save'][1]/..", 2)]
+    [DataRow("{0}//Button[contains(@Name,'1')]/..", 1)]
+    [DataRow("{0}//Button[last()]", 2)]
+    [DataRow("({0}//Edit/..)[last()]", 1)]
+    [DataRow("{0}//Edit/../Button[1]", 2)]
+    [DataRow("{0}//Edit/../Edit", 3)]
+    [DataRow("{0}/Group[1]/../Group[2]/Edit", 1)]
+    [DataRow("{0}//Button[@Name='Other 1'] | {0}/Group[1]/Button[1]", 2)]
+    [DataRow("{0}//Button | {0}/Group | {0}//Button[1]", 6)]
+    [DataRow("{0}/Group[Button[@Name='Other 1']]/Edit", 1)]
+    [DataRow("{0}//Button[@Name='Save']/following-sibling::Edit", 2)]
+    [DataRow("{0}//Edit[preceding-sibling::Button[@Name='Other 1']]", 1)]
+    [DataRow("{0}/Group/Button[text()='Save']", 2)]
     #endregion
     public void FindDesktopPathTest(string pattern, int expected)
     {
@@ -236,6 +254,15 @@ public sealed class SearchContextTests
     [DataRow("//Button[@Name='Other 1']")]
     [DataRow("//Button[contains(@Name,'1')]")]
     [DataRow("//Group[2]/Button")]
+    [DataRow("//Button[2]")]
+    [DataRow("//Edit/..")]
+    [DataRow("//Button/..")]
+    [DataRow("//Button[@Name='Other 1']/..")]
+    [DataRow("//Button[@Name='Other 1']/../Edit")]
+    [DataRow("//Edit/../Group/Button[@Name='Other 1']")]
+    [DataRow("//Button/../..")]
+    [DataRow("/Group/../Group[2]")]
+    [DataRow("/Group[Button[@Name='Other 1']]/Edit")]
     #endregion
     public void FindFirstDesktopPathTest(string suffix)
     {
@@ -253,6 +280,52 @@ public sealed class SearchContextTests
         // Assert: stopping early must never change which control is returned.
         Assert.AreNotEqual(0, automation.CompareElements(first, all[0].NativeElement));
         Assert.IsFalse(driver.TryFindElement($"{path}/Missing", out _));
+    }
+
+    [TestMethod(DisplayName = "Verify a union across windows keeps desktop order without duplicates.")]
+    public void FindUnionTest()
+    {
+        // Arrange: two owned windows have a known place among the desktop's children.
+        var title = Guid.NewGuid().ToString("N");
+        using var first = new Fixture(2, $"A{title}");
+        using var second = new Fixture(2, $"B{title}");
+        var automation = new CUIAutomation8();
+        var driver = new XPathResolver(automation);
+        var left = $"/Desktop/Window[@Name='A{title}']";
+        var right = $"/Desktop/Window[@Name='B{title}']";
+
+        // Arrange: a search by common text lists both windows in their real order.
+        var windows = driver.FindElements($"/Desktop/Window[contains(@Name,'{title}')]");
+        var expected = windows
+            .SelectMany(window => window.FindElements("/Group/Button[1]"))
+            .Select(button => button.NativeElement)
+            .ToArray();
+
+        // Act: write the union in both directions and repeat one side.
+        var forward = driver.FindElements($"{left}/Group/Button[1] | {right}/Group/Button[1]");
+        var reverse = driver.FindElements(
+            $"{right}/Group/Button[1] | {left}/Group/Button[1] | {right}/Group/Button[1]"
+        );
+        var single = driver.FindElement($"{right}/Group/Button[1] | {left}/Group/Button[1]");
+
+        // Assert: the order of the operands never changes the result.
+        Assert.HasCount(4, expected);
+        Assert.HasCount(4, forward);
+        Assert.HasCount(4, reverse);
+        Assert.AreNotEqual(0, automation.CompareElements(expected[0], single.NativeElement));
+
+        // Assert: compare native identity because labels repeat in both windows.
+        for (var index = 0; index < expected.Length; index++)
+        {
+            Assert.AreNotEqual(
+                0,
+                automation.CompareElements(expected[index], forward[index].NativeElement)
+            );
+            Assert.AreNotEqual(
+                0,
+                automation.CompareElements(expected[index], reverse[index].NativeElement)
+            );
+        }
     }
 
     [TestMethod(DisplayName = "Verify desktop lookups and raw overloads share the same automation root.")]

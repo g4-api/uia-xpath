@@ -18,6 +18,7 @@ namespace Uia.Xpath.Planning;
 /// <param name="ObjectModel">Whether the locator requested the driver's raw projection.</param>
 /// <param name="Desktop">Whether a leading directive moves the search to the automation root.</param>
 /// <param name="Route">The levels to open one at a time, or null when another strategy applies.</param>
+/// <param name="Operands">Plans for the sides of a union that run separately, or an empty list.</param>
 internal sealed record QueryPlan(
     string Expression,
     string Strategy,
@@ -28,7 +29,8 @@ internal sealed record QueryPlan(
     bool Scoped,
     bool ObjectModel,
     bool Desktop,
-    PathRoute? Route
+    PathRoute? Route,
+    QueryPlan[] Operands
 );
 
 /// <summary>
@@ -114,14 +116,40 @@ internal static partial class QueryPlanner
         return marker.Groups["open"].Value + "." + path[marker.Length..];
     }
 
-    // Compile only syntax and property demand here. The plan never inspects a live provider.
+    // Expose the lexical rules so every planning step reads literals and names in the same way.
+    internal static Match[] GetRawTokens(string text)
+    {
+        return [.. TokenPattern.Matches(text).Cast<Match>()];
+    }
+
+    // Without other knowledge, only a leading directive proves that the search starts at the desktop.
     internal static QueryPlan NewPlan(string source, bool compatibility, bool optimize)
+    {
+        return NewPlan(source, compatibility, optimize, isDesktopRoot: false);
+    }
+
+    // Compile only syntax and property demand here. The plan never inspects a live provider.
+    internal static QueryPlan NewPlan(
+        string source,
+        bool compatibility,
+        bool optimize,
+        bool isDesktopRoot
+    )
     {
         // Resolve only complete legacy root markers so /RootPane remains a normal name test.
         var path = source.Trim();
         var relative = GetDesktopPath(path, compatibility);
         var isDesktop = relative != null;
         path = relative ?? path;
+
+        // A bound context removes the leading directive itself and reports the desktop as its root.
+        var isFromDesktop = isDesktop || isDesktopRoot;
+
+        // Later sides of a union can then drop their own directive.
+        if (isFromDesktop)
+        {
+            path = GetSharedPath(path, compatibility);
+        }
 
         // Record original whitespace between tokens so operators and names cannot fuse.
         var tokens = GetTokens(path, out var spaces);
@@ -277,27 +305,37 @@ internal static partial class QueryPlanner
         // One native search answers a single step. Longer downward paths open one level at a time.
         var route = !optimize || (isEligible && !isScoped)
             ? null
-            : PathRoute.NewRoute(normalized, isNative);
+            : PathRoute.NewRoute(normalized, isNative, isFromDesktop);
 
         // The last descendant step can still use a native search below each matched element.
         if (route != null)
         {
             isScoped = false;
-            candidate = isNative
-                ? GetCandidate(route.Tail)
-                : Match.Empty;
+            candidate = route.Candidate;
         }
 
         // Use the complete evaluator whenever the native path lacks a proof of equivalence.
         var isHybrid = isScoped || candidate.Groups["filter"].Success;
-        var (strategy, reason) = (route != null, isEligible, isScoped, isHybrid) switch
+        var (strategy, reason) = (route, isEligible, isScoped, isHybrid) switch
         {
-            (true, _, _, _) => ("Hybrid", "Level by level path"),
+            ({ Branch: not null }, _, _, _) => ("Hybrid", "Matching branches only"),
+            (not null, _, _, _) => ("Hybrid", "Level by level path"),
             (_, false, _, _) => ("Full", "Preserve full XPath context"),
             (_, _, true, _) => ("Hybrid", "Native subtree anchors"),
             (_, _, _, true) => ("Hybrid", "Independent control filter"),
             _ => ("Native", "Independent control filter")
         };
+
+        // Run the sides of a union separately when none of them needs the whole document.
+        var operands = strategy == "Full" && isNative
+            ? GetOperandPlans(source, compatibility, isDesktopRoot)
+            : [];
+
+        // Describe the union as a whole because each side has its own strategy.
+        if (operands.Length > 0)
+        {
+            (strategy, reason) = ("Hybrid", "Separate union operands");
+        }
 
         // Wildcard queries expose one attribute per property, regardless of alias count.
         string[] properties = isEveryPropertyRequested
@@ -311,11 +349,14 @@ internal static partial class QueryPlanner
             Reason: reason,
             Candidate: candidate,
             Attributes: properties,
-            IncludeText: route == null && !candidate.Success && !TestStructureOnly(normalized),
+            IncludeText: (route == null || route.Branch != null)
+                && !candidate.Success
+                && !TestStructureOnly(normalized),
             Scoped: isScoped,
             ObjectModel: isObjectModel,
             Desktop: isDesktop,
-            Route: route
+            Route: route,
+            Operands: operands
         );
     }
 
@@ -339,6 +380,118 @@ internal static partial class QueryPlanner
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
     )]
     private static partial Regex GetDesktopPattern();
+
+    // Returns an empty list unless every side selects elements without reading the whole tree.
+    private static QueryPlan[] GetOperandPlans(
+        string source,
+        bool compatibility,
+        bool isDesktopRoot
+    )
+    {
+        // Plan each side from its own text so each keeps its own desktop prefix.
+        var separators = GetSeparators(source);
+
+        // Most expressions have no union, so avoid planning them twice.
+        if (separators.Count == 0 || separators.Any(separator => separator.Depth != 0))
+        {
+            return [];
+        }
+
+        // Each side runs from one separator to the next.
+        int[] starts =
+        [
+            0,
+            .. separators.Select(separator => separator.Index + 1)
+        ];
+        int[] ends =
+        [
+            .. separators.Select(separator => separator.Index),
+            source.Length
+        ];
+        var plans = starts
+            .Zip(ends, (start, end) => source[start..end])
+            .Select(operand => NewPlan(operand, compatibility, optimize: true, isDesktopRoot))
+            .ToArray();
+
+        // Attributes and the raw projection have no common order with ordinary elements.
+        var isSeparable = plans.All(
+            plan => plan.Strategy != "Full"
+                && !plan.ObjectModel
+                && plan.Route?.Branch?.IsValue != true
+        );
+
+        // One side that needs the whole tree makes separate searches pointless.
+        return isSeparable
+            ? plans
+            : [];
+    }
+
+    // Lists the union operators that join complete paths, with their depth in opening parentheses.
+    private static List<(int Index, int Depth)> GetSeparators(string text)
+    {
+        // Remember whether each open bracket only groups operands or belongs to a step.
+        var separators = new List<(int Index, int Depth)>();
+        var groups = new Stack<bool>();
+        var previous = "|";
+
+        // Scan complete tokens so an operator inside a literal is never seen.
+        foreach (var token in GetRawTokens(text))
+        {
+            // A comment can contain any token, so leave the expression as it is.
+            if (token.Value == "(:")
+            {
+                return [];
+            }
+
+            // Spacing never changes the role of the next token.
+            if (string.IsNullOrWhiteSpace(token.Value))
+            {
+                continue;
+            }
+
+            var isGrouping = groups.All(isGroup => isGroup);
+
+            // A parenthesis groups operands only where an operand can start.
+            if (token.Value is "(" or "[")
+            {
+                groups.Push(isGrouping && token.Value == "(" && previous is "|" or "(");
+            }
+            else if (token.Value is ")" or "]")
+            {
+                groups.TryPop(out _);
+            }
+            else if (token.Value == "|" && isGrouping)
+            {
+                separators.Add((token.Index, groups.Count));
+            }
+
+            previous = token.Value;
+        }
+
+        // The list follows the text, so callers can cut it into operands.
+        return separators;
+    }
+
+    // Every side of a union can repeat the desktop prefix. One shared context replaces them all.
+    private static string GetSharedPath(string path, bool compatible)
+    {
+        // Replace from the end so earlier offsets stay valid.
+        foreach (var (index, _) in GetSeparators(path).AsEnumerable().Reverse())
+        {
+            // Read the operand after the separator without its leading spaces.
+            var operand = path[(index + 1)..].TrimStart();
+            var relative = GetDesktopPath(operand, compatible);
+
+            // A side without the prefix already starts at the shared context.
+            if (relative != null)
+            {
+                path = $"{path[..index]}| {relative}";
+            }
+        }
+
+        // Operands without a prefix are unchanged.
+        return path;
+    }
 
     // Skip expensive text patterns only for paths that select named elements without atomization.
     [GeneratedRegex(@"\A[.\w/]+(?:\[(?:\d+|last\(\))\])?\z", RegexOptions.CultureInvariant)]
