@@ -19,18 +19,18 @@ An execution plan describes the work the resolver intends to do. The `--explain`
 ```powershell
 & $cli --process $target --explain --xpath '//Button'
 & $cli --process $target --explain --xpath "//Button[contains(@Name,'ave')]"
-& $cli --process $target --explain --xpath '(//Button)[1]'
+& $cli --process $target --explain --xpath '//Group[Button]/Edit'
 ```
 
 | Strategy | Why it fits this example |
 | --- | --- |
 | Native | Windows can filter by control type directly. |
 | Hybrid | Windows finds candidates and Saxon tests the substring. |
-| Full | The grouped position needs the complete sequence in document order. |
+| Full | The predicate tests other controls, so Saxon needs the complete tree. |
 
 Remove `--explain` to run a query. Add `--full` to disable planner shortcuts. Compare the selected IDs first, then the diagnostic line. `VisitedNodes` counts the work visible to managed code. Native UIA can examine additional nodes internally.
 
-![The console explains Native, Hybrid and Full execution for three different button expressions.](images/06-plan.png)
+![The console explains Native, Hybrid and Full execution for three different expressions.](images/06-plan.png)
 
 ---
 
@@ -77,10 +77,12 @@ The benchmark opens two controlled windows in turn. It also reads available Note
 $project = 'benchmarks/Uia.Xpath.Benchmarks'
 $measurements = dotnet run --project $project -c Release --no-build | ConvertFrom-Csv
 $measurements | Group-Object target | Format-Table Name, Count
-$measurements | Where-Object { $_.engine -ne 'Driver' -and $_.correct -ne 'True' }
+$measurements | Where-Object { $_.engine -notlike 'Driver*' -and $_.correct -ne 'True' }
 ```
 
 The **engine** column pairs the API with its strategy. Compare `Extension-Native` with `Wrapper-Native` for the same target and expression. The saved comparison in Step 3 uses the original strategy names.
+
+The **Desktop-3** and **Desktop-60** rows time single lookups that start with `/Desktop`. Their engine names start with `First`. The console also prints **PASS** or **SLOW** for each of them. [Performance notes](../performance.md#desktop-paths) explain the limit.
 
 First confirm that **Fixture-2** and **Fixture-10** have rows. The final command lists unexpected differences from the full evaluator. No output on that line means all measured resolver rows agreed. The number of rows can vary with open applications and driver availability.
 
