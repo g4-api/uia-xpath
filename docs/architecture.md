@@ -2,7 +2,7 @@
 
 ## Search contexts
 
-The public extensions live in `Uia.Xpath` so one import enables XPath on both UIA interfaces. Each `XPathResolver` holds a client reference, a lazy desktop context and a bounded plan cache. The host owns an injected client. Both the native API and the original `XPathElement` API use the same internal `ElementContext` to apply the [scope rules](compatibility.md).
+The public extensions live in `Uia.Xpath` so one import enables XPath on both UIA interfaces. Each `XPathResolver` holds a client reference, a lazy desktop context and a bounded plan cache. The host owns an injected client. The resolver makes that client's first call alone, because Windows can crash when several threads make it together. Both the native API and the original `XPathElement` API use the same internal `ElementContext` to apply the [scope rules](compatibility.md).
 
 `ResolverRegistry` uses two `ConditionalWeakTable` instances. One maps an automation client to its default resolver. The other maps a managed element reference to its context. Neither table keeps an otherwise unreachable key alive. A new managed proxy for the same Windows control can have a different association. UIA runtime IDs never act as registry keys.
 
@@ -29,9 +29,21 @@ The resolver discovers a desktop match's top-level ancestor using the raw walker
 | Native | `//Button[@Name='Save']` | Use control and property conditions. Stop at FindFirst for a single match. |
 | Hybrid | `//Button[matches(@Name,'^S')]` | Narrow by type in UIA and evaluate the independent predicate on each candidate. |
 | Hybrid | `//Group/Button[@Name='Save']` | Locate matching groups and evaluate the original path over disjoint subtrees. |
-| Full | `(//Button)[last()]` | Retain the selected tree and evaluate with the complete context. |
+| Hybrid | `/Desktop/Window[@Name='App']/Group[2]/Button[1]` | Open one level at a time and only below the elements that match. |
+| Hybrid | `/Desktop/Window[@Name='App']//Button[@Name='Save']/..` | Search in the matching window and climb from each live match. |
+| Hybrid | `/Desktop/Window[@Name='App']/Group[Button]/Edit` | Read the matching branch only and evaluate the rest of the path on it. |
+| Hybrid | `/Desktop/Window/Edit \| /Desktop/Pane/Edit` | Run each side separately, remove duplicates and restore document order. |
+| Full | `//Group[Button]/Edit` | Retain the selected tree and evaluate with the complete context. |
 
-Scoped execution accepts two downward steps with independent filters. It tracks runtime IDs to avoid duplicate nested anchors. General axes, positional predicates and explicit tree views use the full evaluator. When a desktop search requests descendants, the native path visits top-level branches in order and includes each branch root. A direct `/Desktop/Window` lookup needs only desktop children. A two-step locator such as `/Desktop/Window[@Name='XPath fixture']//Button` can narrow the projection to matching windows. A general expression may still require the whole desktop. Prefer finding the window first for expensive expressions.
+Scoped execution accepts two downward steps with independent filters. It tracks runtime IDs to avoid duplicate nested anchors. Explicit tree views and paths without a proven shortcut use the full evaluator. When a desktop search requests descendants, the native path visits top-level branches in order and includes each branch root. A direct `/Desktop/Window` lookup needs only desktop children.
+
+A path of child steps opens level by level, so `/Desktop/Window[@Name='App']/Group[2]/Button[1]` never reads the contents of other windows. Each step can test the control's own attributes and its position. UIA finds the children directly for a control type, an exact `Name`, `AutomationId` or `ClassName`, and a position. Other tests read that one level and use the evaluator. A parenthesized path accepts one position.
+
+The path can continue with one descendant step such as `//Button[@Name='Save'][2]`. UIA finds the controls and the resolver counts them below each live parent. Parent steps climb from those controls, and more child steps can follow. A single lookup checks whether an ancestor of the first match comes earlier in document order.
+
+Any other path after the leading steps runs on the matching branches when nothing in it can observe an unread element. Child, descendant and sibling steps, common functions and a final ancestor step qualify. Absolute paths, variables and `..` inside a predicate do not.
+
+A single lookup follows the first match at each level. It searches the remaining branches only if that branch has no result, so the first match in document order never changes. A path without a proven shortcut may still require the whole desktop. Prefer finding the window first for expensive expressions.
 
 The planner optimizes a subset of XPath syntax. Saxon handles the broader language.
 

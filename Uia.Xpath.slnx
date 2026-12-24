@@ -1,0 +1,20 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Uia.Xpath.Benchmarks/Uia.Xpath.Benchmarks.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Uia.Xpath.Console/Uia.Xpath.Console.csproj" />
+    <Project Path="src/Uia.Xpath/Uia.Xpath.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Uia.Xpath.CompatibilityTests/Uia.Xpath.CompatibilityTests.csproj" />
+    <Project Path="tests/Uia.Xpath.IntegrationTests/Uia.Xpath.IntegrationTests.csproj" />
+    <Project Path="tests/Uia.Xpath.TestApplication/Uia.Xpath.TestApplication.csproj" />
+    <Project Path="tests/Uia.Xpath.UnitTests/Uia.Xpath.UnitTests.csproj" />
+  </Folder>
+</Solution>

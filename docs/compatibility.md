@@ -14,7 +14,7 @@ The default mode is `XPathModes.Compatibility`. Set `XPathModes.Strict` for XPat
 
 Searches on `IUIAutomation` and the original resolver start at the desktop. A desktop match belongs to the document rooted at the first raw UIA child of the desktop on its ancestry path. This is usually the application window. An element keeps that boundary as you chain calls. At the boundary, `FindAllByXpath("..")` is empty. Within the window, `..` and sibling axes can leave a row.
 
-A complete leading `/Desktop` segment, ignoring case, selects the resolver's automation root for that call. It works even when the previous element is stale. This extension also applies to strict mode and the native overloads. The older `/root` alias is available only in compatibility mode. Neither `//Desktop`, `/DesktopPane` nor a quoted string redirects a search.
+A complete leading `/Desktop` segment, ignoring case, selects the resolver's automation root for that call. It works even when the previous element is stale. The segment can also open a parenthesized path, as in `(/Desktop/Window//Button)[2]`, or start each side of a union. When the first side starts with it, every other side also starts at the desktop. This extension also applies to strict mode and the native overloads. The older `/root` alias is available only in compatibility mode. Neither `//Desktop`, `/DesktopPane` nor a quoted string redirects a search.
 
 For the original native overloads, the supplied element is both root and context. To navigate to a parent with those overloads, supply separate `XPathQuery.Root` and `XPathQuery.Context` values.
 

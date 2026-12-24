@@ -18,7 +18,7 @@ permissions:
 env:
   DOTNET_VERSION: '10.0.x'
   BUILD_CONFIGURATION: Release
-  SOLUTION: Uia.Xpath.sln
+  SOLUTION: Uia.Xpath.slnx
   PROJECT: src/Uia.Xpath/Uia.Xpath.csproj
 
 jobs:

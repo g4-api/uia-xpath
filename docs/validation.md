@@ -5,9 +5,9 @@
 | Suite | Tests | Coverage |
 | --- | ---: | --- |
 | Unit | 57 | All thirteen axes, predicates, sets, functions, maps, arrays, higher-order expressions and resource policy |
-| Compatibility | 27 | Aliases, root markers, current and parent steps, quoted literals and ObjectModel |
-| Integration | 188 | All axes on live controls, complex predicates, sequences, security, aliases and provider lifecycle |
-| Total | 272 | All cases passed in the Release run with zero skips |
+| Compatibility | 66 | Aliases, root markers, current and parent steps, quoted literals and ObjectModel |
+| Integration | 245 | All axes on live controls, complex predicates, sequences, security, aliases and provider lifecycle |
+| Total | 368 | All cases passed in the Release run with zero skips |
 
 The integration suite launches its own Windows Forms provider. It checks repeated controls in separate groups and compares optimized searches with the full evaluator. The [benchmark results](performance.md) add real application comparisons. The suite is a regression sample and does not certify the entire W3C conformance corpus.
 
@@ -25,7 +25,7 @@ unavailable points, collection limits and cancellation. See the [full mapping](p
 
 ## Live coverage
 
-The [105 data rows](live-cases.md) pair exact expressions with expected scalar results, ordered names, rejection types or element counts. These cases run through the raw resolver, the wrapper and the native extensions. The [native extension tests](../tests/Uia.Xpath.IntegrationTests/NativeExtensionTests.cs) add 10 cases for inheritance, overrides, native acquisition, reference reuse, garbage collection, concurrent clients, errors and stale redirects. The [search context tests](../tests/Uia.Xpath.IntegrationTests/SearchContextTests.cs) add 16 cases for window isolation, redirects, stale references, empty matches and strategy parity. Seven additional tests exercise the following scenarios.
+The [105 data rows](live-cases.md) pair exact expressions with expected scalar results, ordered names, rejection types or element counts. These cases run through the raw resolver, the wrapper and the native extensions. The [native extension tests](../tests/Uia.Xpath.IntegrationTests/NativeExtensionTests.cs) add 11 cases for inheritance, overrides, native acquisition, reference reuse, garbage collection, concurrent clients, errors and stale redirects. The [search context tests](../tests/Uia.Xpath.IntegrationTests/SearchContextTests.cs) add 72 cases for window isolation, desktop paths, parent steps, unions, redirects, stale references, empty matches and strategy parity. Seven additional tests exercise the following scenarios.
 
 | Test | Failure it detects |
 | --- | --- |
