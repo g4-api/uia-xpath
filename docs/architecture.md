@@ -30,13 +30,20 @@ The resolver discovers a desktop match's top-level ancestor using the raw walker
 | Hybrid | `//Button[matches(@Name,'^S')]` | Narrow by type in UIA and evaluate the independent predicate on each candidate. |
 | Hybrid | `//Group/Button[@Name='Save']` | Locate matching groups and evaluate the original path over disjoint subtrees. |
 | Hybrid | `/Desktop/Window[@Name='App']/Group[2]/Button[1]` | Open one level at a time and only below the elements that match. |
-| Full | `(//Button)[last()]` | Retain the selected tree and evaluate with the complete context. |
+| Hybrid | `/Desktop/Window[@Name='App']//Button[@Name='Save']/..` | Search in the matching window and climb from each live match. |
+| Hybrid | `/Desktop/Window[@Name='App']/Group[Button]/Edit` | Read the matching branch only and evaluate the rest of the path on it. |
+| Hybrid | `/Desktop/Window/Edit \| /Desktop/Pane/Edit` | Run each side separately, remove duplicates and restore document order. |
+| Full | `//Group[Button]/Edit` | Retain the selected tree and evaluate with the complete context. |
 
-Scoped execution accepts two downward steps with independent filters. It tracks runtime IDs to avoid duplicate nested anchors. General axes, predicates outside a level-by-level path and explicit tree views use the full evaluator. When a desktop search requests descendants, the native path visits top-level branches in order and includes each branch root. A direct `/Desktop/Window` lookup needs only desktop children.
+Scoped execution accepts two downward steps with independent filters. It tracks runtime IDs to avoid duplicate nested anchors. Explicit tree views and paths without a proven shortcut use the full evaluator. When a desktop search requests descendants, the native path visits top-level branches in order and includes each branch root. A direct `/Desktop/Window` lookup needs only desktop children.
 
-A path of child steps opens level by level, so `/Desktop/Window[@Name='App']/Group[2]/Button[1]` never reads the contents of other windows. Each step can test the control's own attributes and its position. UIA finds the children directly for a control type, an exact `Name`, `AutomationId` or `ClassName`, and a position. Other tests read that one level and use the evaluator. The path may end with descendant steps, and a parenthesized path accepts one position.
+A path of child steps opens level by level, so `/Desktop/Window[@Name='App']/Group[2]/Button[1]` never reads the contents of other windows. Each step can test the control's own attributes and its position. UIA finds the children directly for a control type, an exact `Name`, `AutomationId` or `ClassName`, and a position. Other tests read that one level and use the evaluator. A parenthesized path accepts one position.
 
-A single lookup follows the first match at each level. It searches the remaining branches only if that branch has no result, so the first match in document order never changes. Reverse axes, unions, variables and nested paths can depend on elements the path never opens, so they keep the full evaluator. Such an expression may still require the whole desktop. Prefer finding the window first for expensive expressions.
+The path can continue with one descendant step such as `//Button[@Name='Save'][2]`. UIA finds the controls and the resolver counts them below each live parent. Parent steps climb from those controls, and more child steps can follow. A single lookup checks whether an ancestor of the first match comes earlier in document order.
+
+Any other path after the leading steps runs on the matching branches when nothing in it can observe an unread element. Child, descendant and sibling steps, common functions and a final ancestor step qualify. Absolute paths, variables and `..` inside a predicate do not.
+
+A single lookup follows the first match at each level. It searches the remaining branches only if that branch has no result, so the first match in document order never changes. A path without a proven shortcut may still require the whole desktop. Prefer finding the window first for expensive expressions.
 
 The planner optimizes a subset of XPath syntax. Saxon handles the broader language.
 

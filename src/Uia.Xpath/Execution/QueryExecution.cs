@@ -62,6 +62,13 @@ internal sealed class QueryExecution
 
     #endregion
 
+    #region *** Properties   ***
+
+    // A search from the desktop is split by window. A search below a window needs no split.
+    private bool IsDesktopSearch => _plan.Desktop || _query.Origin?.IsDesktop == true;
+
+    #endregion
+
     #region *** Constructors ***
 
     internal QueryExecution(ExecutionOptions options)
@@ -203,6 +210,17 @@ internal sealed class QueryExecution
         }
     }
 
+    private XmlElement AddLiveNode(IUIAutomationElement element, XmlNode parent, int depth)
+    {
+        // Keep the original reference because callers can receive it as the result.
+        var cached = element.BuildUpdatedCache(_cache);
+        var node = AddNode(cached, parent, depth);
+        _elements[node] = element;
+
+        // The children stay unread until a step needs them.
+        return node;
+    }
+
     private XmlElement AddNode(IUIAutomationElement current, XmlNode parent, int depth)
     {
         // Check the budget before reading another potentially faulty provider.
@@ -238,7 +256,7 @@ internal sealed class QueryExecution
         // Nested matching anchors appear only once in the final document.
         if (_plan.Scoped)
         {
-            _included.Add(GetIdentity(current));
+            _included.Add(DocumentOrder.GetIdentity(current));
         }
 
         // Keep the caller's exact reference when a different COM wrapper identifies the same node.
@@ -296,87 +314,25 @@ internal sealed class QueryExecution
         bool first
     )
     {
-        // Narrow only single steps whose predicates have no positional or ancestry dependencies.
-        var groups = _plan.Candidate.Groups;
-        var scope = groups["axis"].Value is ".//" or "//" or "descendant::"
-            ? TreeScope.TreeScope_Descendants
-            : TreeScope.TreeScope_Children;
-
-        // One condition serves every branch of this search.
-        var start = _clock.Elapsed;
-        var condition = NewCondition(_plan.Candidate);
-
-        // Split desktop descendant scans at top-level boundaries to avoid a single unbounded COM call.
-        // A route has already moved below the desktop, so its searches need no split.
-        var isDesktop = _plan.Route == null
-            && (_plan.Desktop || _query.Origin?.IsDesktop == true);
-        var isFiltered = groups["filter"].Success;
-        var search = new NativeSearch
-        {
-            Condition = condition,
-            IsSingle = first && !_plan.Scoped && !isFiltered,
-            Root = root,
-            Scope = scope
-        };
-        var matches = GetCandidates(search, isDesktop);
-
         // Two-step paths still need their second step evaluated inside each anchor.
         if (_plan.Scoped)
         {
-            return GetScopedResults(matches, evaluate);
+            var search = NewSearch(root, isSingle: false);
+
+            // Every anchor matters because the second step can match below any of them.
+            return GetScopedResults(GetCandidates(search, IsDesktopSearch), evaluate);
         }
 
-        // Charge each returned candidate against the traversal budget before filtering.
-        var result = new List<object>();
-
-        // A document allows one top element, so a route holds its candidates below the existing one.
-        var host = (XmlNode?)_document.DocumentElement ?? _document;
-
-        // Read matches lazily so a first-match lookup skips the remaining candidates.
-        foreach (var element in matches)
-        {
-            // Count the candidate first so an exhausted budget stops before any property read.
-            _report.VisitedNodes++;
-            TestLimits();
-
-            // Native conditions decide an unfiltered search completely.
-            if (isFiltered)
-            {
-                // Project only the candidate and run the original independent test on that element.
-                start = _clock.Elapsed;
-                var node = _reader.ReadElement(_document, element.BuildUpdatedCache(_cache));
-                host.AppendChild(node);
-                _report.Projection += _clock.Elapsed - start;
-
-                // Measure the selector separately from the cost of reading candidate properties.
-                start = _clock.Elapsed;
-                var isSelected = evaluate(node, _query.Variables).Length != 0;
-                _report.Evaluation += _clock.Elapsed - start;
-
-                // Remove the old root before projecting the next independent candidate.
-                host.RemoveChild(node);
-
-                // A rejected candidate contributes nothing to the result.
-                if (!isSelected)
-                {
-                    continue;
-                }
-            }
-
-            // The residual test has succeeded, so single-element lookup can now stop.
-            result.Add(element);
-
-            // A single-element lookup needs no further provider calls.
-            if (first)
-            {
-                break;
-            }
-        }
+        // A single-element lookup needs no provider calls after the first match.
+        var matches = FindMatches(root, evaluate, first, IsDesktopSearch);
+        object[] result = first
+            ? [.. matches.Take(1)]
+            : [.. matches];
 
         TestLimits();
 
         // The list is complete and keeps document order.
-        return [.. result];
+        return result;
     }
 
     private IEnumerable<XmlElement> FindChildren(
@@ -407,12 +363,56 @@ internal sealed class QueryExecution
         // Register the selected controls so the next step can continue below them.
         foreach (var element in selected.Cast<IUIAutomationElement>())
         {
-            // Keep the original reference because callers receive it as the result.
-            var cached = element.BuildUpdatedCache(_cache);
-            var node = AddNode(cached, parent, depth);
-            _elements[node] = element;
+            yield return AddLiveNode(element, parent, depth);
+        }
+    }
 
-            yield return node;
+    private IEnumerable<IUIAutomationElement> FindMatches(
+        IUIAutomationElement root,
+        Func<XmlNode, IReadOnlyDictionary<string, object>, object[]> evaluate,
+        bool first,
+        bool isDesktop
+    )
+    {
+        // Narrow only single steps whose predicates have no positional or ancestry dependencies.
+        var isFiltered = _plan.Candidate.Groups["filter"].Success;
+        var search = NewSearch(root, isSingle: first && !isFiltered);
+
+        // A document allows one top element, so a route holds its candidates below the existing one.
+        var host = (XmlNode?)_document.DocumentElement ?? _document;
+
+        // Read matches lazily so a first-match lookup skips the remaining candidates.
+        foreach (var element in GetCandidates(search, isDesktop))
+        {
+            // Count the candidate first so an exhausted budget stops before any property read.
+            _report.VisitedNodes++;
+            TestLimits();
+
+            // Native conditions decide an unfiltered search completely.
+            if (isFiltered)
+            {
+                // Project only the candidate and run the original independent test on that element.
+                var start = _clock.Elapsed;
+                var node = _reader.ReadElement(_document, element.BuildUpdatedCache(_cache));
+                host.AppendChild(node);
+                _report.Projection += _clock.Elapsed - start;
+
+                // Measure the selector separately from the cost of reading candidate properties.
+                start = _clock.Elapsed;
+                var isSelected = evaluate(node, _query.Variables).Length != 0;
+                _report.Evaluation += _clock.Elapsed - start;
+
+                // Remove the old root before projecting the next independent candidate.
+                host.RemoveChild(node);
+
+                // A rejected candidate contributes nothing to the result.
+                if (!isSelected)
+                {
+                    continue;
+                }
+            }
+
+            yield return element;
         }
     }
 
@@ -450,6 +450,76 @@ internal sealed class QueryExecution
         }
     }
 
+    private IUIAutomationElement[] FindParents(IUIAutomationElement[] elements, int rise)
+    {
+        // Several elements often share a parent, so keep each parent once in the order found.
+        var parents = elements;
+
+        // Climb one level at a time to avoid repeating calls above a shared parent.
+        for (var level = 0; level < rise; level++)
+        {
+            var known = new HashSet<string>(StringComparer.Ordinal);
+            var found = new List<IUIAutomationElement>();
+
+            // The planner proved that this level is not above the receiver.
+            foreach (var element in parents)
+            {
+                // Check the limits before each climb because every one is a provider call.
+                TestLimits();
+                var parent = _walker.GetParentElement(element);
+
+                // A closed window has no parent and cannot contribute a result.
+                if (parent != null && known.Add(DocumentOrder.GetIdentity(parent)))
+                {
+                    found.Add(parent);
+                }
+            }
+
+            parents = [.. found];
+        }
+
+        // Nested parents can still be out of order. The caller sorts them when that is possible.
+        return parents;
+    }
+
+    // Follows the steps after a parent step and returns the results in document order.
+    private IUIAutomationElement[] FindRelatives(
+        IUIAutomationElement[] parents,
+        PathRoute route,
+        bool isSingle,
+        ref bool isComplete
+    )
+    {
+        // Parents of one level are already in order. A descendant search can return nested ones.
+        var isNested = route.Tail.Length > 0 && parents.Length > 1;
+
+        // Without further steps the parents are the result.
+        if (route.After.Length == 0)
+        {
+            return isNested
+                ? NewOrder().GetOrdered(parents, isSiblingOrderKnown: true)
+                : parents;
+        }
+
+        // One parent can be followed like any other branch. Several can hold earlier matches.
+        // Continue from fresh nodes because these elements are not part of the opened levels.
+        var top = _document.DocumentElement!;
+        var depth = route.Steps.Length + 1;
+        var nodes = parents.Select(parent => AddLiveNode(parent, top, depth)).ToArray();
+        var level = new RouteLevel(
+            Offset: route.Steps.Length,
+            Depth: depth + 1
+        );
+        var isFollowed = isSingle && parents.Length == 1;
+        var children = OpenSteps(nodes, route.After, level, isFollowed, ref isComplete)
+            .Select(node => _elements[node]);
+
+        // Children of nested parents interleave, so their live sibling order matters.
+        return isNested
+            ? NewOrder().GetOrdered(children, isSiblingOrderKnown: false)
+            : [.. children];
+    }
+
     private object[] FindRoute(
         IUIAutomationElement root,
         PathRoute route,
@@ -457,8 +527,11 @@ internal sealed class QueryExecution
         bool first
     )
     {
-        // A position needs the complete list, so only an ungrouped lookup can stop early.
-        var isSingle = first && route.Position.Length == 0;
+        // A higher ancestor can come from any branch, so such a path cannot stop at the first one.
+        var isAncestor = route.Branch?.IsRising == true || (route.Rise > 1 && route.Tail.Length > 0);
+
+        // A position needs earlier matches too, so only an ungrouped lookup can follow one branch.
+        var isSingle = first && route.Position.Length == 0 && !isAncestor;
         var (result, isComplete) = InvokeRoute(root, route, evaluate, isSingle);
 
         // The first branch at each level usually holds the match. Search the others only without one.
@@ -500,7 +573,117 @@ internal sealed class QueryExecution
         _report.Projection += _clock.Elapsed - start;
 
         // The tail is the last compiled step when no native search replaces it.
-        return SelectNodes(parents, _steps[^1]).Select(node => _elements[node]);
+        start = _clock.Elapsed;
+        object[] values = [.. parents.SelectMany(parent => _steps[^1](parent, _query.Variables))];
+        _report.Evaluation += _clock.Elapsed - start;
+
+        // Different branches can select the same ancestor, so merge them as one XPath result.
+        if (_plan.Route!.Branch?.IsRising == true && values.All(value => value is XmlElement))
+        {
+            values = [.. values.Distinct().Cast<XmlElement>().Order(NewNodeComparer())];
+        }
+
+        // Replace XML nodes with the live elements they stand for.
+        return values.Select(ConvertResult);
+
+        // Compares nodes by their place in the projection, which follows the live order.
+        // Both nodes always belong to the one document of this invocation.
+        static Comparer<XmlElement> NewNodeComparer()
+        {
+            return Comparer<XmlElement>.Create((left, right) =>
+            {
+                // The navigator reports the position of the first node relative to the second.
+                var position = left.CreateNavigator()!.ComparePosition(right.CreateNavigator());
+
+                // Translate the relation into the sign that sorting expects.
+                return position switch
+                {
+                    XmlNodeOrder.Before => -1,
+                    XmlNodeOrder.After => 1,
+                    _ => 0
+                };
+            });
+        }
+    }
+
+    // Finds every parent that can hold the first result, without listing all matches of the branch.
+    private IUIAutomationElement[] FindFirstParents(
+        IUIAutomationElement anchor,
+        IUIAutomationElement match,
+        bool isTopOnly
+    )
+    {
+        // Only an ancestor of the match's parent can come earlier, so collect that chain.
+        var chain = new Stack<IUIAutomationElement>();
+        var current = _walker.GetParentElement(match);
+
+        // The search started at the anchor, so the climb always reaches it.
+        while (current != null)
+        {
+            TestLimits();
+            chain.Push(current);
+
+            // Elements above the anchor are outside this path.
+            if (_automation.CompareElements(current, anchor) != 0)
+            {
+                break;
+            }
+
+            current = _walker.GetParentElement(current);
+        }
+
+        // Keep document order by adding the highest parents first.
+        var parents = new List<IUIAutomationElement>();
+
+        // Leave the direct parent of the match because it needs no test.
+        while (chain.Count > 1)
+        {
+            var parent = chain.Pop();
+            var search = new NativeSearch
+            {
+                Condition = NewCondition(_plan.Candidate),
+                IsSingle = true,
+                Root = parent,
+                Scope = TreeScope.TreeScope_Children
+            };
+
+            // An ancestor counts only when it has a matching child of its own.
+            if (!FindNative(search).Any())
+            {
+                continue;
+            }
+
+            parents.Add(parent);
+
+            // The highest parent is the whole answer unless more steps follow.
+            if (isTopOnly)
+            {
+                return [parent];
+            }
+        }
+
+        // A closed window can end the climb before its first parent.
+        if (chain.Count == 0)
+        {
+            return [];
+        }
+
+        // The remaining element is the direct parent of the first match.
+        var nearest = chain.Pop();
+
+        // Without further steps, no other parent can come earlier.
+        if (isTopOnly)
+        {
+            return [nearest];
+        }
+
+        // Further steps can find an earlier element below a nested match, so include those parents.
+        // Matches after this subtree cannot lead to an earlier result.
+        IUIAutomationElement[] nested = [.. FindNative(NewSearch(nearest, isSingle: false))];
+        parents.AddRange(FindParents(nested, rise: 1));
+
+        // The caller sorts the final results, so nested parents need no order here.
+        return [.. parents];
     }
 
     private IEnumerable<IUIAutomationElement> GetCandidates(NativeSearch search, bool isDesktop)
@@ -582,12 +765,6 @@ internal sealed class QueryExecution
         throw new InvalidOperationException("Context is outside the selected UIA tree.");
     }
 
-    private static string GetIdentity(IUIAutomationElement element)
-    {
-        // Join the runtime ID parts because arrays compare by reference in a hash set.
-        return string.Join(".", element.GetRuntimeId().Cast<int>());
-    }
-
     private static object[] GetPosition(object[] matches, string position)
     {
         // XPath positions start at one. A number beyond the integer range cannot match anything.
@@ -601,6 +778,69 @@ internal sealed class QueryExecution
         return (isLast || isNumber) && index >= 1 && index <= matches.Length
             ? [matches[index - 1]]
             : [];
+    }
+
+    private IEnumerable<IUIAutomationElement> GetPositioned(
+        IEnumerable<IUIAutomationElement> matches,
+        string position
+    )
+    {
+        // Count below each parent separately, as XPath does for every step.
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var isNumber = int.TryParse(position, CultureInfo.InvariantCulture, out var number);
+
+        // A numbered match is known as soon as it is reached, so the search can stop early.
+        if (isNumber)
+        {
+            // Stop reading as soon as the caller has enough matches.
+            foreach (var match in matches)
+            {
+                // Matches arrive in document order, so siblings are counted in order too.
+                var parent = GetParentIdentity(match);
+                var count = counts.GetValueOrDefault(parent) + 1;
+                counts[parent] = count;
+
+                // Only one child of each parent has the requested number.
+                if (count == number)
+                {
+                    yield return match;
+                }
+            }
+
+            yield break;
+        }
+
+        // Any other number is out of range. Only last() needs the complete list.
+        if (position != "last()")
+        {
+            yield break;
+        }
+
+        IUIAutomationElement[] elements = [.. matches];
+
+        // A later sibling replaces an earlier one.
+        for (var index = 0; index < elements.Length; index++)
+        {
+            counts[GetParentIdentity(elements[index])] = index;
+        }
+
+        // The indexes restore document order across parents.
+        foreach (var index in counts.Values.Order())
+        {
+            yield return elements[index];
+        }
+    }
+
+    private string GetParentIdentity(IUIAutomationElement element)
+    {
+        // Each lookup is a provider call, so the limits apply here as well.
+        TestLimits();
+        var parent = _walker.GetParentElement(element);
+
+        // A match that closed during the search has no parent and forms its own group.
+        return parent == null
+            ? ""
+            : DocumentOrder.GetIdentity(parent);
     }
 
     private object[] GetResults(
@@ -632,7 +872,7 @@ internal sealed class QueryExecution
             TestLimits();
 
             // Skip native anchors already traversed as descendants of a previous anchor.
-            if (!_included.Contains(GetIdentity(element)))
+            if (!_included.Contains(DocumentOrder.GetIdentity(element)))
             {
                 var cached = element.BuildUpdatedCache(_cache);
                 AddSubtree(cached, parent: context, depth: 0);
@@ -658,18 +898,179 @@ internal sealed class QueryExecution
     )
     {
         // Start with the receiver alone. Its children are read by the first step.
-        var cached = root.BuildUpdatedCache(_cache);
-        var top = AddNode(cached, parent: _document, depth: 0);
-        _elements[top] = root;
-        XmlElement[] parents = [top];
+        var top = AddLiveNode(root, parent: _document, depth: 0);
+        var level = new RouteLevel(Offset: 0, Depth: 1);
         var isComplete = true;
+        var parents = OpenSteps([top], route.Steps, level, isSingle, ref isComplete);
 
-        // Open the matched elements of one level before testing the next step.
-        for (var index = 0; index < route.Steps.Length; index++)
+        // Search natively below the matched elements when the tail allows it.
+        var matches = (route.Tail.Length == 0, _plan.Candidate.Success) switch
         {
-            // The receiver has depth zero, so the first step reads depth one.
-            var step = route.Steps[index];
-            var depth = index + 1;
+            (true, _) => parents.Select(node => (object)_elements[node]),
+            (_, true) => FindNativeTail(),
+            _ => FindTail(parents, depth: route.Steps.Length + 1)
+        };
+
+        // Parent steps continue from the matches found so far.
+        if (route.Rise > 0)
+        {
+            matches = [.. FindRiseResults()];
+        }
+
+        // Stop at the last match that can matter without searching the remaining branches.
+        var isLimited = int.TryParse(route.Position, CultureInfo.InvariantCulture, out var limit);
+        object[] result = (isSingle, isLimited) switch
+        {
+            (true, _) => [.. matches.Take(1)],
+            (_, true) => [.. matches.Take(limit)],
+            _ => [.. matches]
+        };
+
+        // An empty result is final only when every matching branch was searched.
+        return (result, isComplete);
+
+        // Runs the native search of the tail below every opened element.
+        // The caller reads the matches lazily, so a single lookup can skip the remaining ones.
+        IEnumerable<IUIAutomationElement> FindNativeTail()
+        {
+            // The first match overall is also the first below its parent. Other positions need a count.
+            const string FirstPosition = "1";
+            var isFirst = isSingle && route.Rise == 0
+                && (route.TailPosition.Length == 0 || route.TailPosition == FirstPosition);
+            var isDesktop = route.Steps.Length == 0 && IsDesktopSearch;
+
+            // Search from the live control because the projection holds no descendants of it.
+            var found = parents.SelectMany(
+                node => FindMatches(_elements[node], evaluate, isFirst, isDesktop)
+            );
+
+            // Count siblings only when the position can change the result.
+            return isFirst || route.TailPosition.Length == 0
+                ? found
+                : GetPositioned(found, route.TailPosition);
+        }
+
+        // Climbs from the matches to the parents that the path names.
+        // Also records whether some parents were left out.
+        IEnumerable<IUIAutomationElement> FindRise()
+        {
+            // An exact native tail has a shortcut that avoids listing every match in the branch.
+            var isShortcut = isSingle
+                && parents.Length == 1
+                && route.Tail.Length > 0
+                && route.TailPosition.Length == 0
+                && !_plan.Candidate.Groups["filter"].Success;
+
+            // Otherwise the first parent is known only after all matches of the branch.
+            if (!isShortcut)
+            {
+                var elements = matches.Cast<IUIAutomationElement>().ToArray();
+
+                // Every parent is known, so nothing is left out.
+                return GetReceiver(FindParents(elements, route.Rise));
+            }
+
+            // The shortcut needs the one branch that was opened.
+            var anchor = _elements[parents[0]];
+            var isDesktop = route.Steps.Length == 0 && IsDesktopSearch;
+            var match = FindMatches(anchor, evaluate, first: true, isDesktop).FirstOrDefault();
+
+            // Without a match there is no parent to follow.
+            if (match == null)
+            {
+                return [];
+            }
+
+            // Parents left out here matter only when the remaining steps find nothing.
+            var isTopOnly = route.After.Length == 0;
+            isComplete &= isTopOnly;
+
+            // Follow only the parents that can hold the first result.
+            return GetReceiver(FindFirstParents(anchor, match, isTopOnly));
+        }
+
+        // Continues from the parents and restores the receiver among the results.
+        // The caller keeps only the first one for a single lookup.
+        IEnumerable<object> FindRiseResults()
+        {
+            var found = FindRelatives([.. FindRise()], route, isSingle, ref isComplete);
+
+            // A path can lead back to the element that received the search.
+            return GetReceiver(found);
+        }
+
+        // Replaces the receiver by the caller's own reference so identity comparisons keep working.
+        // All other elements are returned unchanged.
+        IEnumerable<IUIAutomationElement> GetReceiver(IUIAutomationElement[] elements)
+        {
+            return elements.Select(
+                element => _automation.CompareElements(element, root) != 0
+                    ? root
+                    : element
+            );
+        }
+    }
+
+    private IUIAutomationCondition NewCondition(Match candidate)
+    {
+        // Limit the native result to the control type proven by the planner.
+        var groups = candidate.Groups;
+        var type = PropertyCatalog.Controls[groups["tag"].Value];
+        const int TypeProperty = UIA_PropertyIds.UIA_ControlTypePropertyId;
+        var condition = _automation.CreatePropertyCondition(TypeProperty, type);
+
+        // The type alone describes a step without an attribute test.
+        if (!groups["key"].Success)
+        {
+            return condition;
+        }
+
+        // Add exact string equality only for native properties with equivalent comparison rules.
+        var property = PropertyCatalog.Properties[groups["key"].Value];
+        var test = _automation.CreatePropertyCondition(property, groups["value"].Value);
+
+        // Both tests must hold for the same control.
+        return _automation.CreateAndCondition(condition, test);
+    }
+
+    private DocumentOrder NewOrder()
+    {
+        // The order helper climbs through the same view and shares the limits of this call.
+        return new DocumentOrder(_walker, TestLimits);
+    }
+
+    private NativeSearch NewSearch(IUIAutomationElement root, bool isSingle)
+    {
+        // The axis of the parsed step decides how deep UIA searches.
+        var axis = _plan.Candidate.Groups["axis"].Value;
+        var scope = axis is ".//" or "//" or "descendant::"
+            ? TreeScope.TreeScope_Descendants
+            : TreeScope.TreeScope_Children;
+
+        // One condition serves every branch of this search.
+        return new NativeSearch
+        {
+            Condition = NewCondition(_plan.Candidate),
+            IsSingle = isSingle,
+            Root = root,
+            Scope = scope
+        };
+    }
+
+    private XmlElement[] OpenSteps(
+        XmlElement[] parents,
+        PathRoute.RouteStep[] steps,
+        RouteLevel level,
+        bool isSingle,
+        ref bool isComplete
+    )
+    {
+        // Open the matched elements of one level before testing the next step.
+        for (var index = 0; index < steps.Length; index++)
+        {
+            // Each step reads one level below the previous one.
+            var step = steps[index];
+            var depth = level.Depth + index;
 
             // Ask UIA for the matching children when it can test the whole step itself.
             if (step.Candidate.Success)
@@ -696,54 +1097,11 @@ internal sealed class QueryExecution
             _report.Projection += _clock.Elapsed - start;
 
             // Child steps keep the branches separate, so joining them preserves document order.
-            parents = SelectNodes(parents, _steps[index]);
+            parents = SelectNodes(parents, _steps[level.Offset + index]);
         }
 
-        // Search natively below the matched elements when the tail allows it.
-        var matches = (route.Tail.Length == 0, _plan.Candidate.Success) switch
-        {
-            (true, _) => parents.Select(node => (object)_elements[node]),
-            (_, true) => parents.SelectMany(FindBelow),
-            _ => FindTail(parents, depth: route.Steps.Length + 1)
-        };
-
-        // Stop at the first match without searching the remaining branches.
-        object[] result = isSingle
-            ? [.. matches.Take(1)]
-            : [.. matches];
-
-        // An empty result is final only when every matching branch was searched.
-        return (result, isComplete);
-
-        // Runs the native search of the tail below one matched element.
-        // The caller reads the branches lazily, so a single lookup can skip the remaining ones.
-        object[] FindBelow(XmlElement node)
-        {
-            // Search from the live control because the projection holds no descendants of it.
-            return FindCandidates(_elements[node], evaluate, isSingle);
-        }
-    }
-
-    private IUIAutomationCondition NewCondition(Match candidate)
-    {
-        // Limit the native result to the control type proven by the planner.
-        var groups = candidate.Groups;
-        var type = PropertyCatalog.Controls[groups["tag"].Value];
-        const int TypeProperty = UIA_PropertyIds.UIA_ControlTypePropertyId;
-        var condition = _automation.CreatePropertyCondition(TypeProperty, type);
-
-        // The type alone describes a step without an attribute test.
-        if (!groups["key"].Success)
-        {
-            return condition;
-        }
-
-        // Add exact string equality only for native properties with equivalent comparison rules.
-        var property = PropertyCatalog.Properties[groups["key"].Value];
-        var test = _automation.CreatePropertyCondition(property, groups["value"].Value);
-
-        // Both tests must hold for the same control.
-        return _automation.CreateAndCondition(condition, test);
+        // Only elements that passed every step remain.
+        return parents;
     }
 
     private XmlElement[] SelectNodes(
@@ -809,6 +1167,9 @@ internal sealed class QueryExecution
         // Compiled path steps, empty for every plan without a route.
         internal required Func<XmlNode, IReadOnlyDictionary<string, object>, object[]>[] Steps { get; init; }
     }
+
+    // Locates a group of steps: its first compiled function and the depth of its first level.
+    private sealed record RouteLevel(int Offset, int Depth);
 
     // Describes one native lookup so branch scans can reuse the condition with another root.
     private sealed class NativeSearch

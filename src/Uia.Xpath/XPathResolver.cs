@@ -404,20 +404,10 @@ public sealed class XPathResolver : IXPathSearchContext
             report.Strategy = compiled.Plan.Strategy;
             report.Reason = compiled.Plan.Reason;
 
-            // Never share live COM references or projections between concurrent calls.
-            var execution = new QueryExecution(new QueryExecution.ExecutionOptions
-            {
-                Automation = _automation,
-                Clock = clock,
-                Plan = compiled.Plan,
-                Query = query,
-                Report = report,
-                ResolverOptions = _options,
-                Steps = compiled.Steps
-            });
-
             // Evaluate on the calling thread so COM references stay in the caller's apartment.
-            return execution.Invoke(compiled.Evaluate, first);
+            return compiled.Operands.Length == 0
+                ? InvokePlan(compiled)
+                : InvokeOperands(compiled.Operands);
         }
         catch (COMException e) when (e.HResult == unchecked((int)0x80040201))
         {
@@ -439,6 +429,60 @@ public sealed class XPathResolver : IXPathSearchContext
             _last.Value = _options.EnableDiagnostics
                 ? report
                 : null;
+        }
+
+        // Runs every side of a union and merges the elements as one XPath result.
+        // The sides share one deadline and one set of counters.
+        object[] InvokeOperands(QueryPlanCache.CompiledPlan[] operands)
+        {
+            // The first element of a union is the first of one of its sides.
+            IUIAutomationElement[] elements =
+            [
+                .. operands.SelectMany(InvokePlan).Cast<IUIAutomationElement>()
+            ];
+
+            // Repeated elements count once, so one element needs no comparison.
+            if (elements.Length < 2)
+            {
+                return elements;
+            }
+
+            var order = new DocumentOrder(_automation.ControlViewWalker, TestDeadline);
+
+            // Each side is ordered, but their positions relative to each other are unknown.
+            return order.GetOrdered(elements, isSiblingOrderKnown: false);
+        }
+
+        // Runs one complete plan with its own projection.
+        // Never shares live references or projections between concurrent calls.
+        object[] InvokePlan(QueryPlanCache.CompiledPlan plan)
+        {
+            var execution = new QueryExecution(new QueryExecution.ExecutionOptions
+            {
+                Automation = _automation,
+                Clock = clock,
+                Plan = plan.Plan,
+                Query = query,
+                Report = report,
+                ResolverOptions = _options,
+                Steps = plan.Steps
+            });
+
+            // Evaluate on the calling thread, which owns every reference of this call.
+            return execution.Invoke(plan.Evaluate, first);
+        }
+
+        // Applies the caller's limits while the merged elements are put in order.
+        // The provider can block, so the check runs between its calls.
+        void TestDeadline()
+        {
+            query.CancellationToken.ThrowIfCancellationRequested();
+
+            // The time of all sides counts against the one timeout.
+            if (clock.Elapsed > _options.Timeout)
+            {
+                throw new TimeoutException("XPath query exceeded the configured timeout.");
+            }
         }
     }
 
