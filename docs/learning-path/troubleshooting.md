@@ -2,7 +2,7 @@
 
 [⬅ Back to overview](README.md)
 
-Start with the symptom closest to what you see. Run the commands in PowerShell from the directory containing `Uia.Xpath.sln`.
+Start with the symptom closest to what you see. Run the commands in PowerShell from the directory containing `Uia.Xpath.slnx`.
 
 ## The build cannot find a compatible SDK
 
@@ -14,7 +14,7 @@ Start with the symptom closest to what you see. Run the commands in PowerShell f
 
 1. Run `dotnet --list-sdks` and look for a 10.x entry.
 2. Run `dotnet --list-runtimes` and check for `Microsoft.WindowsDesktop.App 10.x`.
-3. Install the missing .NET 10 Windows components. Reopen PowerShell and run `dotnet restore` followed by `dotnet build Uia.Xpath.sln -c Release`.
+3. Install the missing .NET 10 Windows components. Reopen PowerShell and run `dotnet restore` followed by `dotnet build Uia.Xpath.slnx -c Release`.
 4. If restore fails, check package source access with `dotnet nuget list source`. The library uses `SaxonCS-HE` version `13.1.0`.
 
 Return to [Module 1](01-build-and-launch.md).
@@ -27,7 +27,7 @@ Return to [Module 1](01-build-and-launch.md).
 
 **Fix:**
 
-1. Run `Test-Path .\Uia.Xpath.sln`. If it returns False, change to the solution directory.
+1. Run `Test-Path .\Uia.Xpath.slnx`. If it returns False, change to the solution directory.
 2. Restore the variables and check the executable path with the block below.
 3. If the result is False, rebuild as described in [Module 1](01-build-and-launch.md).
 4. Pass an expression after `--xpath`. To enter interactive mode, omit the whole option. The console reports a missing value when an option has no argument.
