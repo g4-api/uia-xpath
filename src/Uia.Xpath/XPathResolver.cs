@@ -22,6 +22,9 @@ public sealed class XPathResolver : IXPathSearchContext
 {
     #region *** Fields       ***
 
+    // Windows can crash the process when several threads make a client's first call at the same time.
+    private static readonly Lock s_firstCall = new();
+
     // The host retains ownership of injected clients. Every operation uses this same UIA instance.
     private readonly IUIAutomation _automation;
 
@@ -77,6 +80,13 @@ public sealed class XPathResolver : IXPathSearchContext
     {
         // Validate all budgets before accepting a reusable configuration.
         AssertArguments(automation, options);
+
+        // Make the client's first call alone. Later calls are safe on any number of threads.
+        lock (s_firstCall)
+        {
+            // Two resolvers can start on one client together, so the lock covers all of them.
+            _ = automation.CreateCacheRequest();
+        }
 
         // Bind the engine and its immutable defaults for the entire lifetime of the plan cache.
         _automation = automation;
@@ -402,7 +412,8 @@ public sealed class XPathResolver : IXPathSearchContext
                 Plan = compiled.Plan,
                 Query = query,
                 Report = report,
-                ResolverOptions = _options
+                ResolverOptions = _options,
+                Steps = compiled.Steps
             });
 
             // Evaluate on the calling thread so COM references stay in the caller's apartment.

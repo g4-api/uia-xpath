@@ -50,7 +50,7 @@ Both `XPathResolver` and `XPathElement` implement `IXPathSearchContext`.
 
 An invalid expression or a locator selecting values raises `InvalidSelectorException` on the XPath-only search API. A lost UIA reference raises `StaleElementReferenceException`. The optional lookup propagates these errors. Resource restrictions and timeouts also propagate.
 
-The original `FindElement(nativeRoot, xpath)` and `FindElement(query)` return a native element or null. XPath paths and unions apply standard ordering and duplicate rules. Explicit sequences preserve repetitions.
+The original `FindElement(nativeRoot, xpath)` and `FindElement(query)` return a native element or null. They also raise `InvalidSelectorException` when the XPath compiler rejects an expression. XPath paths and unions apply standard ordering and duplicate rules. Explicit sequences preserve repetitions.
 
 `EvaluateXpath` and `Evaluate` return an outer sequence of CLR objects. Elements become live UIA references. Other XML nodes return their string values. Atomic values use Saxon's CLR conversion. Maps become dictionaries with sequence values. Arrays become arrays of member sequences. Standalone function items are rendered as text. Higher-order calls run inside Saxon.
 

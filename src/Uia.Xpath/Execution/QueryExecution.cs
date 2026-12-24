@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Xml;
 
 using Uia.Xpath.Planning;
@@ -49,6 +51,9 @@ internal sealed class QueryExecution
     // Use the same reader for full and candidate projection.
     private readonly ElementReader _reader;
 
+    // Each function matches one level of a route below a single parent.
+    private readonly Func<XmlNode, IReadOnlyDictionary<string, object>, object[]>[] _steps;
+
     // Each walker defines parentage as well as child membership.
     private readonly IUIAutomationTreeWalker _walker;
 
@@ -68,6 +73,7 @@ internal sealed class QueryExecution
         _plan = options.Plan;
         _clock = options.Clock;
         _report = options.Report;
+        _steps = options.Steps;
 
         // Batch only the properties requested by the compiled expression.
         _reader = new ElementReader(new ElementReader.ReaderOptions
@@ -149,6 +155,12 @@ internal sealed class QueryExecution
             return GetDriverParent(root, _query.Context);
         }
 
+        // A route opens only the branches that match, so other windows are never read in depth.
+        if (_plan.Route != null)
+        {
+            return FindRoute(origin?.NativeElement ?? root, _plan.Route, evaluate, first);
+        }
+
         // Native and hybrid plans read candidates only and never project the whole tree.
         if (_plan.Strategy != "Full")
         {
@@ -178,9 +190,22 @@ internal sealed class QueryExecution
         return result;
     }
 
-    private XmlElement AddSubtree(IUIAutomationElement current, XmlNode parent, int depth)
+    private void AddChildren(XmlElement parent, int depth)
     {
-        // Bound the recursion before following another potentially faulty provider edge.
+        // Read one level only. Siblings are complete, so positions stay correct.
+        var child = _walker.GetFirstChildElementBuildCache(_elements[parent], _cache);
+
+        // UIA sibling order becomes XPath document order.
+        while (child != null)
+        {
+            AddNode(child, parent, depth);
+            child = _walker.GetNextSiblingElementBuildCache(child, _cache);
+        }
+    }
+
+    private XmlElement AddNode(IUIAutomationElement current, XmlNode parent, int depth)
+    {
+        // Check the budget before reading another potentially faulty provider.
         TestLimits();
 
         // Stop before projecting a node that exceeds the budget.
@@ -200,6 +225,15 @@ internal sealed class QueryExecution
         var node = _reader.ReadElement(_document, current);
         parent.AppendChild(node);
         _elements.Add(node, current);
+
+        // The node has no children yet. The caller decides whether to read them.
+        return node;
+    }
+
+    private XmlElement AddSubtree(IUIAutomationElement current, XmlNode parent, int depth)
+    {
+        // The limits in AddNode also bound this recursion.
+        var node = AddNode(current, parent, depth);
 
         // Nested matching anchors appear only once in the final document.
         if (_plan.Scoped)
@@ -268,26 +302,19 @@ internal sealed class QueryExecution
             ? TreeScope.TreeScope_Descendants
             : TreeScope.TreeScope_Children;
 
-        // Limit the native result to the control type proven by the planner.
+        // One condition serves every branch of this search.
         var start = _clock.Elapsed;
-        var type = PropertyCatalog.Controls[groups["tag"].Value];
-        const int TypeProperty = UIA_PropertyIds.UIA_ControlTypePropertyId;
-        var condition = _automation.CreatePropertyCondition(TypeProperty, type);
-
-        // Add exact string equality only for native properties with equivalent comparison rules.
-        if (groups["key"].Success)
-        {
-            var property = PropertyCatalog.Properties[groups["key"].Value];
-            var test = _automation.CreatePropertyCondition(property, groups["value"].Value);
-            condition = _automation.CreateAndCondition(condition, test);
-        }
+        var condition = NewCondition(_plan.Candidate);
 
         // Split desktop descendant scans at top-level boundaries to avoid a single unbounded COM call.
-        var isDesktop = _plan.Desktop || _query.Origin?.IsDesktop == true;
+        // A route has already moved below the desktop, so its searches need no split.
+        var isDesktop = _plan.Route == null
+            && (_plan.Desktop || _query.Origin?.IsDesktop == true);
+        var isFiltered = groups["filter"].Success;
         var search = new NativeSearch
         {
             Condition = condition,
-            IsSingle = first && _plan.Strategy == "Native",
+            IsSingle = first && !_plan.Scoped && !isFiltered,
             Root = root,
             Scope = scope
         };
@@ -302,6 +329,9 @@ internal sealed class QueryExecution
         // Charge each returned candidate against the traversal budget before filtering.
         var result = new List<object>();
 
+        // A document allows one top element, so a route holds its candidates below the existing one.
+        var host = (XmlNode?)_document.DocumentElement ?? _document;
+
         // Read matches lazily so a first-match lookup skips the remaining candidates.
         foreach (var element in matches)
         {
@@ -309,13 +339,13 @@ internal sealed class QueryExecution
             _report.VisitedNodes++;
             TestLimits();
 
-            // Native conditions decide a native plan completely. A hybrid plan has one more filter.
-            if (_plan.Strategy == "Hybrid")
+            // Native conditions decide an unfiltered search completely.
+            if (isFiltered)
             {
                 // Project only the candidate and run the original independent test on that element.
                 start = _clock.Elapsed;
                 var node = _reader.ReadElement(_document, element.BuildUpdatedCache(_cache));
-                _document.AppendChild(node);
+                host.AppendChild(node);
                 _report.Projection += _clock.Elapsed - start;
 
                 // Measure the selector separately from the cost of reading candidate properties.
@@ -324,7 +354,7 @@ internal sealed class QueryExecution
                 _report.Evaluation += _clock.Elapsed - start;
 
                 // Remove the old root before projecting the next independent candidate.
-                _document.RemoveChild(node);
+                host.RemoveChild(node);
 
                 // A rejected candidate contributes nothing to the result.
                 if (!isSelected)
@@ -347,6 +377,43 @@ internal sealed class QueryExecution
 
         // The list is complete and keeps document order.
         return [.. result];
+    }
+
+    private IEnumerable<XmlElement> FindChildren(
+        XmlElement parent,
+        PathRoute.RouteStep step,
+        int depth,
+        bool isDirect
+    )
+    {
+        // The first position needs one match only. Any other position counts all of them.
+        const string FirstPosition = "1";
+        var isFirst = step.Position == FirstPosition
+            || (isDirect && step.Position.Length == 0);
+        var search = new NativeSearch
+        {
+            Condition = NewCondition(step.Candidate),
+            IsSingle = isFirst,
+            Root = _elements[parent],
+            Scope = TreeScope.TreeScope_Children
+        };
+        object[] matches = [.. FindNative(search)];
+
+        // Count the matches of this parent only, as XPath does for a child step.
+        var selected = step.Position.Length == 0 || isFirst
+            ? matches
+            : GetPosition(matches, step.Position);
+
+        // Register the selected controls so the next step can continue below them.
+        foreach (var element in selected.Cast<IUIAutomationElement>())
+        {
+            // Keep the original reference because callers receive it as the result.
+            var cached = element.BuildUpdatedCache(_cache);
+            var node = AddNode(cached, parent, depth);
+            _elements[node] = element;
+
+            yield return node;
+        }
     }
 
     private IEnumerable<IUIAutomationElement> FindNative(NativeSearch search)
@@ -381,6 +448,59 @@ internal sealed class QueryExecution
         {
             yield return matches!.GetElement(index);
         }
+    }
+
+    private object[] FindRoute(
+        IUIAutomationElement root,
+        PathRoute route,
+        Func<XmlNode, IReadOnlyDictionary<string, object>, object[]> evaluate,
+        bool first
+    )
+    {
+        // A position needs the complete list, so only an ungrouped lookup can stop early.
+        var isSingle = first && route.Position.Length == 0;
+        var (result, isComplete) = InvokeRoute(root, route, evaluate, isSingle);
+
+        // The first branch at each level usually holds the match. Search the others only without one.
+        if (result.Length == 0 && !isComplete)
+        {
+            // Discard the partial levels because a position must count every sibling exactly once.
+            _document.RemoveAll();
+            _elements.Clear();
+            (result, _) = InvokeRoute(root, route, evaluate, isSingle: false);
+        }
+
+        TestLimits();
+
+        // Apply the position of a parenthesized path to all matches together.
+        return route.Position.Length == 0
+            ? result
+            : GetPosition(result, route.Position);
+    }
+
+    private IEnumerable<object> FindTail(XmlElement[] parents, int depth)
+    {
+        // Read the matched branches completely because the tail can depend on any node in them.
+        var start = _clock.Elapsed;
+
+        // Each branch is separate, so reading them in turn never visits a node twice.
+        foreach (var parent in parents)
+        {
+            // Add the children through the shared reader so limits apply to every node.
+            var child = _walker.GetFirstChildElementBuildCache(_elements[parent], _cache);
+
+            // Finish each child's subtree before its next sibling to keep document order.
+            while (child != null)
+            {
+                AddSubtree(child, parent, depth);
+                child = _walker.GetNextSiblingElementBuildCache(child, _cache);
+            }
+        }
+
+        _report.Projection += _clock.Elapsed - start;
+
+        // The tail is the last compiled step when no native search replaces it.
+        return SelectNodes(parents, _steps[^1]).Select(node => _elements[node]);
     }
 
     private IEnumerable<IUIAutomationElement> GetCandidates(NativeSearch search, bool isDesktop)
@@ -468,6 +588,21 @@ internal sealed class QueryExecution
         return string.Join(".", element.GetRuntimeId().Cast<int>());
     }
 
+    private static object[] GetPosition(object[] matches, string position)
+    {
+        // XPath positions start at one. A number beyond the integer range cannot match anything.
+        var isLast = position == "last()";
+        var isNumber = int.TryParse(position, CultureInfo.InvariantCulture, out var number);
+        var index = isLast
+            ? matches.Length
+            : number;
+
+        // A position outside the sequence selects nothing, as in standard XPath.
+        return (isLast || isNumber) && index >= 1 && index <= matches.Length
+            ? [matches[index - 1]]
+            : [];
+    }
+
     private object[] GetResults(
         XmlElement context,
         Func<XmlNode, IReadOnlyDictionary<string, object>, object[]> evaluate
@@ -515,6 +650,119 @@ internal sealed class QueryExecution
         return result;
     }
 
+    private (object[] Result, bool IsComplete) InvokeRoute(
+        IUIAutomationElement root,
+        PathRoute route,
+        Func<XmlNode, IReadOnlyDictionary<string, object>, object[]> evaluate,
+        bool isSingle
+    )
+    {
+        // Start with the receiver alone. Its children are read by the first step.
+        var cached = root.BuildUpdatedCache(_cache);
+        var top = AddNode(cached, parent: _document, depth: 0);
+        _elements[top] = root;
+        XmlElement[] parents = [top];
+        var isComplete = true;
+
+        // Open the matched elements of one level before testing the next step.
+        for (var index = 0; index < route.Steps.Length; index++)
+        {
+            // The receiver has depth zero, so the first step reads depth one.
+            var step = route.Steps[index];
+            var depth = index + 1;
+
+            // Ask UIA for the matching children when it can test the whole step itself.
+            if (step.Candidate.Success)
+            {
+                parents =
+                [
+                    .. parents.SelectMany(parent => FindChildren(parent, step, depth, isSingle))
+                ];
+
+                // One followed branch proves nothing about its siblings, unless a position chose it.
+                isComplete &= !isSingle || step.Position.Length != 0 || parents.Length == 0;
+                continue;
+            }
+
+            // Read all siblings first because a position depends on every one of them.
+            var start = _clock.Elapsed;
+
+            // An empty list ends the search because no further element can match.
+            foreach (var parent in parents)
+            {
+                AddChildren(parent, depth);
+            }
+
+            _report.Projection += _clock.Elapsed - start;
+
+            // Child steps keep the branches separate, so joining them preserves document order.
+            parents = SelectNodes(parents, _steps[index]);
+        }
+
+        // Search natively below the matched elements when the tail allows it.
+        var matches = (route.Tail.Length == 0, _plan.Candidate.Success) switch
+        {
+            (true, _) => parents.Select(node => (object)_elements[node]),
+            (_, true) => parents.SelectMany(FindBelow),
+            _ => FindTail(parents, depth: route.Steps.Length + 1)
+        };
+
+        // Stop at the first match without searching the remaining branches.
+        object[] result = isSingle
+            ? [.. matches.Take(1)]
+            : [.. matches];
+
+        // An empty result is final only when every matching branch was searched.
+        return (result, isComplete);
+
+        // Runs the native search of the tail below one matched element.
+        // The caller reads the branches lazily, so a single lookup can skip the remaining ones.
+        object[] FindBelow(XmlElement node)
+        {
+            // Search from the live control because the projection holds no descendants of it.
+            return FindCandidates(_elements[node], evaluate, isSingle);
+        }
+    }
+
+    private IUIAutomationCondition NewCondition(Match candidate)
+    {
+        // Limit the native result to the control type proven by the planner.
+        var groups = candidate.Groups;
+        var type = PropertyCatalog.Controls[groups["tag"].Value];
+        const int TypeProperty = UIA_PropertyIds.UIA_ControlTypePropertyId;
+        var condition = _automation.CreatePropertyCondition(TypeProperty, type);
+
+        // The type alone describes a step without an attribute test.
+        if (!groups["key"].Success)
+        {
+            return condition;
+        }
+
+        // Add exact string equality only for native properties with equivalent comparison rules.
+        var property = PropertyCatalog.Properties[groups["key"].Value];
+        var test = _automation.CreatePropertyCondition(property, groups["value"].Value);
+
+        // Both tests must hold for the same control.
+        return _automation.CreateAndCondition(condition, test);
+    }
+
+    private XmlElement[] SelectNodes(
+        XmlElement[] parents,
+        Func<XmlNode, IReadOnlyDictionary<string, object>, object[]> step
+    )
+    {
+        // Evaluate below each parent because XPath counts positions among its own children.
+        var start = _clock.Elapsed;
+        XmlElement[] nodes =
+        [
+            .. parents.SelectMany(parent => step(parent, _query.Variables)).Cast<XmlElement>()
+        ];
+        _report.Evaluation += _clock.Elapsed - start;
+
+        // The nodes are still part of the projection, so the next step can extend them.
+        return nodes;
+    }
+
     private void TestLimits()
     {
         // COM calls are synchronous. A deadline is checked again as soon as control returns.
@@ -557,6 +805,9 @@ internal sealed class QueryExecution
 
         // The resolver's limits apply to every strategy.
         internal required XPathResolverOptions ResolverOptions { get; init; }
+
+        // Compiled path steps, empty for every plan without a route.
+        internal required Func<XmlNode, IReadOnlyDictionary<string, object>, object[]>[] Steps { get; init; }
     }
 
     // Describes one native lookup so branch scans can reuse the condition with another root.

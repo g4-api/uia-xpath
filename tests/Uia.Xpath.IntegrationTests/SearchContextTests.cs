@@ -163,6 +163,98 @@ public sealed class SearchContextTests
         }
     }
 
+    [TestMethod(DisplayName = "Verify desktop paths agree with full evaluation and skip other windows.")]
+    #region *** Data Set ***
+    [DataRow("{0}/Group[2]/Button[1]", 1)]
+    [DataRow("{0}/Group/Button", 4)]
+    [DataRow("{0}/Group/Button[2]", 2)]
+    [DataRow("{0}/Group[last()]/Button[@Name='Save'][1]", 1)]
+    [DataRow("{0}/Group/Button[3]", 0)]
+    [DataRow("{0}/Group[contains(@Name,'1')]/Button", 2)]
+    [DataRow("{0}/Group/Button[@Name='Save'][1]", 2)]
+    [DataRow("{0}/Group[@Name='Row 1']/*[last()]", 1)]
+    [DataRow("{0}/Group[@Name=\"Row 0\" or @Name='Row 1']/Edit", 2)]
+    [DataRow("{0}/Group[starts-with(@Name,'Row')]//Button[@Name='Save']", 2)]
+    [DataRow("{0}//Button[@Name='Save'][1]", 2)]
+    [DataRow("{0}//Button[@Name='Save'][2]", 0)]
+    [DataRow("{0}//Button[@Name='Other 1']", 1)]
+    [DataRow("{0}//Button[contains(@Name,'Oth')]", 2)]
+    [DataRow("{0}//Group[2]/Button", 2)]
+    [DataRow("({0}//Button)[2]", 1)]
+    [DataRow("({0}//Button)[last()]", 1)]
+    [DataRow("({0}/Group/Button)[3]", 1)]
+    [DataRow("({0}//Button)[9]", 0)]
+    [DataRow("{0}/Pane/Button", 0)]
+    #endregion
+    public void FindDesktopPathTest(string pattern, int expected)
+    {
+        // Arrange: the large second window exposes any search that reads unrelated applications.
+        var title = Guid.NewGuid().ToString("N");
+        using var fixture = new Fixture(2, title);
+        using var other = new Fixture(60, $"Other {title}");
+        var automation = new CUIAutomation8();
+        var options = new XPathResolverOptions { EnableDiagnostics = true };
+        var driver = new XPathResolver(automation, options);
+        var reference = new XPathResolverOptions { EnableOptimization = false };
+        var full = new XPathResolver(automation, reference);
+        var window = full.Attach(automation.ElementFromHandle(fixture.Handle));
+
+        // Act: compare the desktop path with a full evaluation inside the target window.
+        var path = pattern.Replace("{0}", $"/Desktop/Window[@Name='{title}']");
+        var actual = driver.FindElements(path);
+        var visited = driver.LastDiagnostics!.VisitedNodes;
+        var baseline = window.FindElements(pattern.Replace("{0}", "."));
+
+        // Assert: compare actual controls in order and reject accidental empty results.
+        Assert.HasCount(expected, actual);
+        Assert.HasCount(expected, baseline);
+
+        // Assert: compare native identity at each position because labels repeat.
+        for (var index = 0; index < expected; index++)
+        {
+            var left = actual[index].NativeElement;
+            var right = baseline[index].NativeElement;
+
+            Assert.AreNotEqual(0, automation.CompareElements(left, right));
+        }
+
+        // Assert: only the top-level windows and the target's few controls were read.
+        var windows = automation
+            .GetRootElement()
+            .FindAll(TreeScope.TreeScope_Children, automation.CreateTrueCondition())
+            .Length;
+        Assert.IsLessThan(windows + 60, visited);
+    }
+
+    [TestMethod(DisplayName = "Verify a first match equals the first of all matches on desktop paths.")]
+    #region *** Data Set ***
+    [DataRow("/Group/Button[2]")]
+    [DataRow("/Group/Button[@Name='Other 1']")]
+    [DataRow("/Group/Edit[contains(@Name,'')]")]
+    [DataRow("/Group//Button[@Name='Other 1']")]
+    [DataRow("/Group//Button[@Name='Other 1'][1]")]
+    [DataRow("//Button[@Name='Other 1']")]
+    [DataRow("//Button[contains(@Name,'1')]")]
+    [DataRow("//Group[2]/Button")]
+    #endregion
+    public void FindFirstDesktopPathTest(string suffix)
+    {
+        // Arrange: a unique title keeps the lookup independent of other open windows.
+        var title = Guid.NewGuid().ToString("N");
+        using var fixture = new Fixture(2, title);
+        var automation = new CUIAutomation8();
+        var driver = new XPathResolver(automation);
+        var path = $"/Desktop/Window[@Name='{title}']{suffix}";
+
+        // Act: the single lookup can stop early, unlike the complete one.
+        var first = driver.FindElement(path).NativeElement;
+        var all = driver.FindElements(path);
+
+        // Assert: stopping early must never change which control is returned.
+        Assert.AreNotEqual(0, automation.CompareElements(first, all[0].NativeElement));
+        Assert.IsFalse(driver.TryFindElement($"{path}/Missing", out _));
+    }
+
     [TestMethod(DisplayName = "Verify desktop lookups and raw overloads share the same automation root.")]
     public void ResolveNativeRootTest()
     {
@@ -203,6 +295,14 @@ public sealed class SearchContextTests
         Assert.IsFalse(window.TryFindElement(Missing, out var missing));
         Assert.IsNull(missing);
         Assert.ThrowsExactly<NoSuchElementException>(() => window.FindElement(Missing));
+
+        // Assert: native overloads also hide the compiler's own exception type.
+        Assert.ThrowsExactly<InvalidSelectorException>(
+            action: () => resolver.FindElement(root, "//Button[")
+        );
+        Assert.ThrowsExactly<InvalidSelectorException>(
+            action: () => resolver.FindElement(root, "hello world")
+        );
 
         // Assert: invalid input, mixed sequences and policy failures remain observable.
         Assert.ThrowsExactly<InvalidSelectorException>(() => window.FindElement(" "));

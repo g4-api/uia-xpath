@@ -264,6 +264,35 @@ public sealed class NativeExtensionTests
         }
     }
 
+    [TestMethod(DisplayName = "Verify many threads can make the first call on a new client together.")]
+    public void StartConcurrentClientsTest()
+    {
+        // Arrange: without a guarded first call, Windows fails or ends the process within a few rounds.
+        const int Rounds = 200;
+        const int Workers = 8;
+        var count = 0;
+
+        // Act: every round starts a new client, so its first call always runs under contention.
+        for (var round = 0; round < Rounds; round++)
+        {
+            var client = new CUIAutomation8();
+
+            Parallel.For(
+                fromInclusive: 0,
+                toExclusive: Workers,
+                body: _ =>
+                {
+                    // Act: a desktop lookup reads no other window, so only the client is under test.
+                    var matches = client.FindAllByXpath("/Desktop");
+                    Interlocked.Add(ref count, matches.Count);
+                }
+            );
+        }
+
+        // Assert: every worker of every round received the desktop.
+        Assert.AreEqual(Rounds * Workers, count);
+    }
+
     [TestMethod(DisplayName = "Verify weak associations release unused automation clients and controls.")]
     public void ReleaseAssociationsTest()
     {

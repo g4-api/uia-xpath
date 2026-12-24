@@ -41,13 +41,14 @@ internal sealed class QueryPlanCache
 
     internal CompiledPlan GetPlan(XPathQuery query, XPathDiagnostics report)
     {
-        // Only the new bound API translates compiler failures into locator exceptions.
+        // Hide the compiler's own exception type from every caller.
         try
         {
             return GetCompiledPlan(query, report);
         }
-        catch (Exception e) when (query?.Origin != null && e is FormatException or Saxon.Api.SaxonApiException)
+        catch (Exception e) when (e is Saxon.Api.SaxonApiException || (query?.Origin != null && e is FormatException))
         {
+            // Native overloads keep their published FormatException for planner failures.
             // Preserve the compiler's diagnostic while keeping the engine out of the public contract.
             throw new InvalidSelectorException(e.Message, e);
         }
@@ -85,13 +86,20 @@ internal sealed class QueryPlanCache
             // Only a context-independent predicate can be evaluated against an isolated candidate.
             var isCompatible = _options.Mode == XPathModes.Compatibility;
             var plan = QueryPlanner.NewPlan(query.Expression, isCompatible, isOptimized);
-            var expression = plan.Strategy == "Hybrid" && !plan.Scoped
+            var isFiltered = plan.Candidate.Groups["filter"].Success;
+            var expression = plan.Strategy == "Hybrid" && !plan.Scoped && isFiltered
                 ? $"self::*[{plan.Candidate.Groups["filter"].Value}]"
                 : plan.Expression;
 
             // Compile before inserting the key so failed plans never evict working entries.
             var evaluate = _evaluator.NewExpression(expression, query);
-            var compiled = new CompiledPlan(plan, evaluate);
+            var steps = GetStepExpressions(plan)
+                .Select(step => _evaluator.NewExpression(step, query));
+            var compiled = new CompiledPlan(
+                Plan: plan,
+                Evaluate: evaluate,
+                Steps: [.. steps]
+            );
 
             // Cache only successful compilations. Eviction never holds on to root or variable values.
             if (_options.CacheCapacity > 0)
@@ -108,6 +116,25 @@ internal sealed class QueryPlanCache
 
             // The plan works for this call even when caching is disabled.
             return compiled;
+        }
+
+        // Lists the child steps of a route, followed by its tail when no native search covers it.
+        // Other strategies have no steps, so the list is empty.
+        static IEnumerable<string> GetStepExpressions(QueryPlan plan)
+        {
+            // Only a route splits the expression.
+            if (plan.Route == null)
+            {
+                return [];
+            }
+
+            // Compile every step, so an invalid one fails before any provider access.
+            var steps = plan.Route.Steps.Select(step => step.Expression);
+
+            // A successful candidate means that a native search replaces the tail.
+            return plan.Candidate.Success || plan.Route.Tail.Length == 0
+                ? steps
+                : steps.Append(plan.Route.Tail);
         }
 
         // Both plan inspection and execution use this validation before storing any state.
@@ -148,7 +175,8 @@ internal sealed class QueryPlanCache
     // Pair the immutable syntax plan with a factory for fresh per-call Saxon selectors.
     internal sealed record CompiledPlan(
         QueryPlan Plan,
-        Func<XmlNode, IReadOnlyDictionary<string, object>, object[]> Evaluate
+        Func<XmlNode, IReadOnlyDictionary<string, object>, object[]> Evaluate,
+        Func<XmlNode, IReadOnlyDictionary<string, object>, object[]>[] Steps
     );
 
     #endregion

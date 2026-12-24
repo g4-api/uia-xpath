@@ -17,6 +17,7 @@ namespace Uia.Xpath.Planning;
 /// <param name="Scoped">Whether the original path runs over matching subtrees instead of one tree.</param>
 /// <param name="ObjectModel">Whether the locator requested the driver's raw projection.</param>
 /// <param name="Desktop">Whether a leading directive moves the search to the automation root.</param>
+/// <param name="Route">The levels to open one at a time, or null when another strategy applies.</param>
 internal sealed record QueryPlan(
     string Expression,
     string Strategy,
@@ -26,7 +27,8 @@ internal sealed record QueryPlan(
     bool IncludeText,
     bool Scoped,
     bool ObjectModel,
-    bool Desktop
+    bool Desktop,
+    PathRoute? Route
 );
 
 /// <summary>
@@ -82,12 +84,24 @@ internal static partial class QueryPlanner
 
     #region *** Methods      ***
 
+    // Returns an empty match when the step needs the evaluator, so success alone allows a native search.
+    internal static Match GetCandidate(string step)
+    {
+        var candidate = CandidatePattern.Match(step);
+
+        // The pattern accepts any name. The catalog decides whether UIA knows it.
+        return TestCandidate(candidate)
+            ? candidate
+            : Match.Empty;
+    }
+
     // Recognize a complete leading segment only. Prefixes in literals and predicates stay untouched.
     internal static string? GetDesktopPath(string path, bool compatible)
     {
         // Read the marker once because its length also locates the rest of the path.
         var marker = GetDesktopPattern().Match(path);
-        var isAlias = marker.Value.Equals("/root", StringComparison.OrdinalIgnoreCase);
+        var name = marker.Groups["name"].Value;
+        var isAlias = name.Equals("root", StringComparison.OrdinalIgnoreCase);
 
         // The older /root alias is a driver convention, so strict mode leaves it unchanged.
         if (!marker.Success || (isAlias && !compatible))
@@ -96,7 +110,8 @@ internal static partial class QueryPlanner
         }
 
         // An explicit context step keeps the suffix relative even under strict XPath semantics.
-        return "." + path[marker.Length..];
+        // Opening parentheses stay in place because a position after the group still applies to it.
+        return marker.Groups["open"].Value + "." + path[marker.Length..];
     }
 
     // Compile only syntax and property demand here. The plan never inspects a live provider.
@@ -254,22 +269,33 @@ internal static partial class QueryPlanner
             candidate = CandidatePattern.Match(anchor.Groups["start"].Value);
         }
 
-        // Restrict pushdown to canonical UIA names and nonempty native equality conditions.
-        var tag = candidate.Groups["tag"].Value;
-        var isEligible = optimize && !isObjectModel && candidate.Success
-            && candidate.Groups["axis"].Value != "//"
-            && (!candidate.Groups["key"].Success || candidate.Groups["value"].Length > 0)
-            && PropertyCatalog.Controls.TryGetValue(tag, out var id)
-            && PropertyCatalog.Tags[id] == tag;
+        // The native driver view is the only one whose searches match these conditions.
+        var isNative = optimize && !isObjectModel;
+        var isEligible = isNative && TestCandidate(candidate);
+        isScoped &= isEligible;
+
+        // One native search answers a single step. Longer downward paths open one level at a time.
+        var route = !optimize || (isEligible && !isScoped)
+            ? null
+            : PathRoute.NewRoute(normalized, isNative);
+
+        // The last descendant step can still use a native search below each matched element.
+        if (route != null)
+        {
+            isScoped = false;
+            candidate = isNative
+                ? GetCandidate(route.Tail)
+                : Match.Empty;
+        }
 
         // Use the complete evaluator whenever the native path lacks a proof of equivalence.
-        isScoped &= isEligible;
         var isHybrid = isScoped || candidate.Groups["filter"].Success;
-        var (strategy, reason) = (isEligible, isScoped, isHybrid) switch
+        var (strategy, reason) = (route != null, isEligible, isScoped, isHybrid) switch
         {
-            (false, _, _) => ("Full", "Preserve full XPath context"),
-            (_, true, _) => ("Hybrid", "Native subtree anchors"),
-            (_, _, true) => ("Hybrid", "Independent control filter"),
+            (true, _, _, _) => ("Hybrid", "Level by level path"),
+            (_, false, _, _) => ("Full", "Preserve full XPath context"),
+            (_, _, true, _) => ("Hybrid", "Native subtree anchors"),
+            (_, _, _, true) => ("Hybrid", "Independent control filter"),
             _ => ("Native", "Independent control filter")
         };
 
@@ -285,10 +311,11 @@ internal static partial class QueryPlanner
             Reason: reason,
             Candidate: candidate,
             Attributes: properties,
-            IncludeText: !candidate.Success && !TestStructureOnly(normalized),
+            IncludeText: route == null && !candidate.Success && !TestStructureOnly(normalized),
             Scoped: isScoped,
             ObjectModel: isObjectModel,
-            Desktop: isDesktop
+            Desktop: isDesktop,
+            Route: route
         );
     }
 
@@ -308,7 +335,7 @@ internal static partial class QueryPlanner
 
     // Match a whole leading segment so /RootPane and /DesktopPane stay ordinary names.
     [GeneratedRegex(
-        @"^/(root|desktop)(?=/|$)",
+        @"^(?<open>(?:\(\s*)*)/(?<name>root|desktop)(?=/|\s*\)|$)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
     )]
     private static partial Regex GetDesktopPattern();
@@ -378,6 +405,19 @@ internal static partial class QueryPlanner
 
         // List positions match the indexes recorded in spaces.
         return tokens;
+    }
+
+    private static bool TestCandidate(Match candidate)
+    {
+        // Restrict pushdown to canonical UIA names and nonempty native equality conditions.
+        var tag = candidate.Groups["tag"].Value;
+
+        // A document-wide axis or an unknown name needs the complete evaluator.
+        return candidate.Success
+            && candidate.Groups["axis"].Value != "//"
+            && (!candidate.Groups["key"].Success || candidate.Groups["value"].Length > 0)
+            && PropertyCatalog.Controls.TryGetValue(tag, out var id)
+            && PropertyCatalog.Tags[id] == tag;
     }
 
     private static bool TestStructureOnly(string expression)
