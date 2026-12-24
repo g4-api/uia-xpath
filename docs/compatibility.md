@@ -41,3 +41,15 @@ Compatibility recognizes case-insensitive UIA control names, named attribute ste
 The projection exposes runtime identifiers as JSON arrays, element references as runtime identifiers and geometry as Left, Top, Right, Bottom, Width and Height. Use `@*` to request all supported attributes. This can be expensive.
 
 The resolver keeps every qualifying intermediate branch and applies XPath predicate positions per context. Use `(//Button)[1]` for one global match. OCR and coordinate locators remain separate server strategies.
+
+## Differences from UiaDriverServer
+
+Compatibility mode keeps the scope rules of the server. The following results follow standard XPath instead.
+
+| Locator | UiaDriverServer | Uia.Xpath |
+| --- | --- | --- |
+| `//Button[2]` | Second match overall | Second button under each parent |
+| `(//Button)[2]` | Error | Second match overall |
+| `//Button[contains(@Name,'Save')]` | Ignores the filter | Applies the filter |
+| `//Button[@Name='Save']/..` | Parent of the first match | First parent in document order |
+| All matches of a longer path | Follows only the first match of each earlier step | Follows every match |

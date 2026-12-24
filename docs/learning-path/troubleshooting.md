@@ -129,7 +129,7 @@ See [Module 6](06-test-and-measure.md).
 
 **Fix:**
 
-1. Select an application window with `--process` and inspect the plan with `--explain`.
+1. Select an application window with `--process` and inspect the plan with `--explain`. In C#, name the window in the path, as in `/Desktop/Window[@Name='XPath fixture']//Button`. A **Full** plan from the desktop reads every open window.
 2. Narrow the root or select the necessary attributes explicitly. Compare the same expression with `--full`.
 3. For external data, read it in trusted application code and pass the needed value as a variable. A timeout increase cannot enable a blocked function.
 

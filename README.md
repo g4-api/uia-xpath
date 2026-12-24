@@ -1,8 +1,19 @@
 # Uia.Xpath
 
+[![NuGet version](https://img.shields.io/nuget/v/Uia.Xpath?logo=nuget&label=NuGet)](https://www.nuget.org/packages/Uia.Xpath)
+[![Build status](https://img.shields.io/github/actions/workflow/status/g4-api/uia-xpath/release-pipeline.yml?branch=main&logo=github&label=build)](https://github.com/g4-api/uia-xpath/actions/workflows/release-pipeline.yml)
+[![License](https://img.shields.io/github/license/g4-api/uia-xpath?label=license)](LICENSE)
+
 Search live Windows UI Automation (UIA) trees with XPath 3.1. The .NET 10 library adds XPath methods directly to `IUIAutomation` and `IUIAutomationElement` through C# extensions. The console supports interactive queries and execution diagnostics.
 
 **New to Uia.Xpath?** Follow the [six-module learning path](docs/learning-path/README.md) to find the right **Save** button in a two-row Windows form, run a C# example and compare query strategies. Each step includes a screenshot and an expected result.
+
+## Highlights
+
+- **Full XPath 3.1:** use every axis, functions, maps, arrays and variables on live controls.
+- **Native results:** each match is an `IUIAutomationElement`, ready for UIA patterns and further searches.
+- **Fast desktop paths:** a path such as `/Desktop/Window[@Name='App']//Button[@Name='Save']/..` opens only the matching window.
+- **Two modes:** keep existing UiaDriverServer locators with the default mode, or choose standard XPath scope.
 
 ## Install
 
@@ -31,7 +42,7 @@ dotnet run -c Release --project src/Uia.Xpath.Console -- --process notepad --xpa
 dotnet run -c Release --project src/Uia.Xpath.Console -- --process notepad --xpath "//Button[last()]" --explain
 ```
 
-Omit `--xpath` for an interactive session. A blank line exits. Use `--full` to disable planner shortcuts, `--strict` for standard XPath scope, or `--view Raw`, `--view Control` or `--view Content` for an explicit view. Omitting the process selects the desktop. Prefer a window root to avoid expensive system-wide searches.
+Omit `--xpath` for an interactive session. A blank line exits. Use `--full` to disable planner shortcuts, `--strict` for standard XPath scope, or `--view Raw`, `--view Control` or `--view Content` for an explicit view. Omitting the process selects the desktop. Prefer a window root or a path that starts with `/Desktop/Window[@Name='...']` to avoid expensive system-wide searches.
 
 ## Use the library
 
@@ -88,7 +99,7 @@ UIA does not expose the creating client on a native element. For a window obtain
 | Expressions and results | [XPath reference](docs/xpath-reference.md) |
 | Pattern properties such as `@Legacy.Name` | [Property aliases](docs/property-aliases.md) |
 | Tree views and aliases | [Compatibility](docs/compatibility.md) |
-| Integration and licenses | [Migration](docs/migration.md) |
+| Integration, upgrades and licenses | [Migration](docs/migration.md) |
 | Timings and correctness | [Performance](docs/performance.md) |
 | 105 live XPath examples with expected results | [Live cases](docs/live-cases.md) |
 | Test coverage | [Validation](docs/validation.md) |

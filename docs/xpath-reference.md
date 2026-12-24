@@ -15,6 +15,20 @@
 | `for $b in //Button return upper-case($b/@Name)` | Uppercase labels |
 | `map{'buttons': array { //Button }}` | Map containing an array of live buttons |
 
+## Desktop paths
+
+A leading `/Desktop` starts at the desktop from any element. Name the window in the next step so the search opens only that window.
+
+| Expression | Result |
+| --- | --- |
+| `/Desktop/Window[@Name='App']/Group[2]/Button[1]` | First button in the second group of that window |
+| `/Desktop/Window[@Name='App']//Button[@Name='Save']/..` | Parent of each **Save** button |
+| `/Desktop/Window[@Name='App']//Button[@Name='Save']/../Edit` | Edits next to a **Save** button |
+| `(/Desktop/Window[@Name='App']//Button)[2]` | Second button across the whole window |
+| `/Desktop/Window[@Name='A']/Edit \| /Desktop/Window[@Name='B']/Edit` | Edits of two windows in desktop order |
+
+See [desktop path timings](performance.md#desktop-paths) and [when a path reads more](architecture.md#strategies).
+
 ## Pattern properties
 
 Use `//Button[@Legacy.Name='Save']` to search by the legacy accessibility name in compatibility mode.
